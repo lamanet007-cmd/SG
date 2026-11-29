@@ -1,6 +1,6 @@
 {
   "name": "stargate-veleni-sgc",
-  "version": "18.0.0",
+  "version": "19.0.0",
   "private": true,
   "description": "Galaktické Impérium – Stargate browser strategy",
   "main": "server.js",
@@ -9,6 +9,10 @@
     "test": "node --test",
     "check": "node --check server.js && node --check public/game-core.js && node --check public/game.js"
   },
-  "engines": { "node": ">=18" },
-  "dependencies": { "express": "^4.21.2" }
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
 }

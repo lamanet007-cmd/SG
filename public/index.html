@@ -1,45 +1,6 @@
 <!DOCTYPE html>
-<html lang="cs">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0b1220">
-  <meta name="description" content="Stellar Command – strategická hra ve světě Hvězdné brány.">
-  <title>Stellar Command – Velení SGC v18</title>
-  <link rel="stylesheet" href="style.css">
-  <script defer src="game-core.js"></script>
-  <script defer src="game.js"></script>
-</head>
-<body>
-  <div id="app">
-    <header>
-      <div class="eyebrow">STARGATE COMMAND</div>
-      <h1>Galaktické Impérium <span id="game-version">v18</span></h1>
-      <div id="resources-bar" aria-live="polite">
-        <span>Naquadah <strong id="res-naquadah">—</strong></span>
-        <span>Trinium <strong id="res-trinium">—</strong></span>
-        <span>Energie <strong id="res-energy">—</strong>/<strong id="res-max-energy">—</strong></span>
-        <span>Fragmenty <strong id="res-fragments">—</strong></span>
-      </div>
-    </header>
-    <nav aria-label="Hlavní navigace">
-      <button data-tab="overview" class="active" onclick="switchTab('overview')">Přehled</button>
-      <button data-tab="base" onclick="switchTab('base')">Základna</button>
-      <button data-tab="galaxy" onclick="switchTab('galaxy')">Galaxie</button>
-      <button data-tab="fleet" onclick="switchTab('fleet')">Flotila</button>
-      <button data-tab="anomalies" onclick="switchTab('anomalies')">Anomálie</button>
-      <button data-tab="logs" onclick="switchTab('logs')">Bojová hlášení</button>
-    </nav>
-    <main>
-      <p id="notice" role="status" aria-live="polite">Připojování k velitelství…</p>
-      <section id="tab-overview" class="tab-content"><h2>Přehled impéria</h2><div id="overview-content"></div></section>
-      <section id="tab-base" class="tab-content" hidden><h2>Základna a výzkum</h2><div id="base-content"></div></section>
-      <section id="tab-galaxy" class="tab-content" hidden><h2>Hvězdná mapa</h2><div id="galaxy-content"></div></section>
-      <section id="tab-fleet" class="tab-content" hidden><h2>Správa flotil a hangár</h2><div id="fleet-content"></div></section>
-      <section id="tab-anomalies" class="tab-content" hidden><h2>Průzkum anomálií</h2><div id="anomalies-content"></div></section>
-      <section id="tab-logs" class="tab-content" hidden><h2>Archiv bitev</h2><div id="logs-content"></div></section>
-    </main>
-    <footer><span>Stellar Command © 2026 · Verze v18</span><button class="secondary" onclick="resetGame()">Resetovat uloženou hru</button></footer>
-  </div>
-</body>
-</html>
+<html lang="cs"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#0b1220"><meta name="description" content="Stellar Command – strategická hra ve světě Hvězdné brány."><title>Stellar Command – Velení SGC v19</title><link rel="stylesheet" href="style.css"><script defer src="game-core.js"></script><script defer src="game.js"></script></head>
+<body><div id="app"><header><div class="eyebrow">STARGATE COMMAND</div><h1>Galaktické Impérium <span id="game-version">v19</span></h1><div id="resources-bar" aria-live="polite"><span>Naquadah <strong id="res-naquadah">—</strong></span><span>Trinium <strong id="res-trinium">—</strong></span><span>Energie <strong id="res-energy">—</strong>/<strong id="res-max-energy">—</strong></span><span>Fragmenty <strong id="res-fragments">—</strong></span></div></header>
+<nav aria-label="Hlavní navigace"><button data-tab="overview" class="active" onclick="switchTab('overview')">Přehled</button><button data-tab="base" onclick="switchTab('base')">Základna</button><button data-tab="galaxy" onclick="switchTab('galaxy')">Galaxie</button><button data-tab="fleet" onclick="switchTab('fleet')">Flotila</button><button data-tab="anomalies" onclick="switchTab('anomalies')">Anomálie</button><button data-tab="logs" onclick="switchTab('logs')">Bojová hlášení</button></nav>
+<main><p id="notice" role="status" aria-live="polite">Připojování k velitelství…</p><section id="tab-overview" class="tab-content"><h2>Přehled impéria</h2><div id="overview-content"></div></section><section id="tab-base" class="tab-content" hidden><h2>Základna a výzkum</h2><div id="base-content"></div></section><section id="tab-galaxy" class="tab-content" hidden><h2>Hvězdná mapa</h2><div id="galaxy-content"></div></section><section id="tab-fleet" class="tab-content" hidden><h2>Správa flotil a hangár</h2><div id="fleet-content"></div></section><section id="tab-anomalies" class="tab-content" hidden><h2>Průzkum anomálií</h2><div id="anomalies-content"></div></section><section id="tab-logs" class="tab-content" hidden><h2>Archiv bitev</h2><div id="logs-content"></div></section></main>
+<footer><span>Stellar Command © 2026 · Verze v19</span><button class="secondary" onclick="resetGame()">Resetovat uloženou hru</button></footer></div></body></html>

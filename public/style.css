@@ -32,3 +32,12 @@ select,input{background:#0d1929;color:var(--text);border:1px solid var(--line);b
 footer{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 2px;font-size:.85rem}
 .secondary{background:#344256;border-color:var(--line)}
 @media(max-width:600px){#app{padding:10px}.item-row{align-items:flex-start;flex-wrap:wrap}.item-row button{margin-left:auto}footer{align-items:flex-start;flex-direction:column}}
+
+/* Galaxy map v19 */
+.galaxy-map{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-template-rows:repeat(6,64px);gap:8px;padding:12px;border:1px solid var(--line);border-radius:8px;background:radial-gradient(ellipse at center,#1c3450,#08111e 75%);overflow:hidden}
+.star-point{display:flex;align-items:center;justify-content:center;text-align:center;padding:4px;border-radius:50%;min-width:0;font-size:.72rem;font-weight:750;border:1px solid #6e91b6;background:#233b58;box-shadow:0 0 14px #4c9bd766;overflow:hidden}
+.star-point.home{background:#17649a;border-color:#72c6ff;box-shadow:0 0 20px #4caaffaa}
+.star-point.owned{background:#176b4a;border-color:#58d69a;box-shadow:0 0 16px #36c98a77}
+.star-point.neutral{background:#65552b;border-color:#d5b95e}
+.star-point.hostile{background:#752f3a;border-color:#ef7c83;box-shadow:0 0 16px #ef5c6b77}
+@media(max-width:600px){.galaxy-map{grid-template-rows:repeat(6,52px);gap:4px;padding:6px}.star-point{font-size:.58rem}}

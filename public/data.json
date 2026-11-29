@@ -1,5 +1,5 @@
 {
-  "version": "v18",
+  "version": "v19",
   "resources": { "naquadah": 1000, "trinium": 500, "energy": 0, "maxEnergy": 100 },
   "buildings": {
     "mineNaquadah": { "level": 1, "costNaquadah": 60, "costTrinium": 20, "baseProd": 2 },
@@ -26,6 +26,14 @@
   ],
   "reserveUnits": { "drone": 0, "cruiser": 0, "battleship": 0 },
   "queue": [],
+  "galaxy": [
+    { "id": "sol-earth", "system": "Sol", "name": "Země", "x": 2, "y": 2, "desc": "Domovský svět SGC.", "power": 0, "status": "home", "owner": "SGC", "type": "mateřská planeta" },
+    { "id": "peg-atlantis", "system": "Pegasus", "name": "Atlantis", "x": 6, "y": 1, "desc": "Starověké město na oceánské planetě.", "power": 90, "status": "neutral", "owner": "", "type": "městská základna" },
+    { "id": "co-aby", "system": "Kolos", "name": "Abydos", "x": 4, "y": 4, "desc": "Pouštní svět se starověkými ruinami.", "power": 120, "status": "neutral", "owner": "", "type": "kolonie" },
+    { "id": "co-chu", "system": "Kolos", "name": "Chulak", "x": 1, "y": 5, "desc": "Bývalá goa'uldská pevnost.", "power": 350, "status": "hostile", "owner": "Goa'uld", "type": "vojenská základna" },
+    { "id": "peg-sat", "system": "Pegasus", "name": "Sateda", "x": 7, "y": 4, "desc": "Ruiny civilizace válečníků.", "power": 260, "status": "hostile", "owner": "Wraithové", "type": "kolonie" },
+    { "id": "ida-olli", "system": "Ida", "name": "Orilla", "x": 5, "y": 6, "desc": "Odlehlý svět s ložisky Trinia.", "power": 180, "status": "neutral", "owner": "", "type": "těžební svět" }
+  ],
   "anomalies": [
     { "id": 1, "name": "Starověká pevnost", "desc": "Opuštěná základna plná trosek a technologií.", "rewardType": "techFragments", "rewardValue": 5 },
     { "id": 2, "name": "Naleziště krystalů", "desc": "Zóna bohatá na volný naquadah v mlhovině.", "rewardType": "naquadah", "rewardValue": 500 },
