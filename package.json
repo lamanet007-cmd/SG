@@ -1,9 +1,14 @@
 {
   "name": "stargate-veleni-sgc",
-  "version": "1.0.0",
-  "description": "Fanouškovská webová strategie ve světě Hvězdné brány",
+  "version": "18.0.0",
+  "private": true,
+  "description": "Galaktické Impérium – Stargate browser strategy",
   "main": "server.js",
-  "scripts": { "start": "node server.js" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test",
+    "check": "node --check server.js && node --check public/game-core.js && node --check public/game.js"
+  },
   "engines": { "node": ">=18" },
-  "dependencies": { "express": "^4.19.2" }
+  "dependencies": { "express": "^4.21.2" }
 }

@@ -1,14 +1,9 @@
 {
-  "version": "v17",
-  "resources": {
-    "naquadah": 1000,
-    "trinium": 500,
-    "energy": 0,
-    "maxEnergy": 100
-  },
+  "version": "v18",
+  "resources": { "naquadah": 1000, "trinium": 500, "energy": 0, "maxEnergy": 100 },
   "buildings": {
-    "mineNaquadah": { "level": 1, "costNaquadah": 60, "costTrinium": 20, "baseProd": 10 },
-    "mineTrinium": { "level": 1, "costNaquadah": 80, "costTrinium": 40, "baseProd": 5 },
+    "mineNaquadah": { "level": 1, "costNaquadah": 60, "costTrinium": 20, "baseProd": 2 },
+    "mineTrinium": { "level": 1, "costNaquadah": 80, "costTrinium": 40, "baseProd": 1 },
     "solarPlant": { "level": 1, "costNaquadah": 50, "costTrinium": 30, "baseEnergy": 20 },
     "hangar": { "level": 1, "costNaquadah": 200, "costTrinium": 100, "slots": 2 },
     "barracks": { "level": 1, "costNaquadah": 150, "costTrinium": 80, "slots": 1 },
@@ -25,19 +20,18 @@
     "battleship": { "costNaquadah": 400, "costTrinium": 250, "buildTime": 90, "attack": 100, "defense": 80 }
   },
   "fleets": [
-    { "id": 1, "name": "Hlavní flotila", "formation": "balanced", "tactic": "standard", "units": { "drone": 0, "cruiser": 0, "battleship": 0 }, "hero": null },
-    { "id": 2, "name": "Úderná jednotka", "formation": "aggressive", "tactic": "aggressive", "units": { "drone": 0, "cruiser": 0, "battleship": 0 }, "hero": null },
-    { "id": 3, "name": "Obranný štít", "formation": "defensive", "tactic": "retreat", "units": { "drone": 0, "cruiser": 0, "battleship": 0 }, "hero": null }
+    { "id": 1, "name": "Hlavní flotila", "tactic": "standard", "units": { "drone": 2, "cruiser": 0, "battleship": 0 } },
+    { "id": 2, "name": "Úderná jednotka", "tactic": "aggressive", "units": { "drone": 0, "cruiser": 0, "battleship": 0 } },
+    { "id": 3, "name": "Obranný štít", "tactic": "retreat", "units": { "drone": 0, "cruiser": 0, "battleship": 0 } }
   ],
   "reserveUnits": { "drone": 0, "cruiser": 0, "battleship": 0 },
   "queue": [],
-  "upgradeQueue": [],
   "anomalies": [
     { "id": 1, "name": "Starověká pevnost", "desc": "Opuštěná základna plná trosek a technologií.", "rewardType": "techFragments", "rewardValue": 5 },
     { "id": 2, "name": "Naleziště krystalů", "desc": "Zóna bohatá na volný naquadah v mlhovině.", "rewardType": "naquadah", "rewardValue": 500 },
-    { "id": 3, "name": "Anomální zóna", "desc": "Nestabilní prostor, který může prověřit posádku.", "rewardType": "heroExp", "rewardValue": 100 }
+    { "id": 3, "name": "Anomální zóna", "desc": "Nestabilní prostor, který prověří posádku.", "rewardType": "trinium", "rewardValue": 150 }
   ],
-  "activeAnomaly": null,
   "battleLogs": [],
-  "techFragments": 0
+  "techFragments": 0,
+  "lastSaved": null
 }
