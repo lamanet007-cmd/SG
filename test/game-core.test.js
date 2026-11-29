@@ -43,3 +43,23 @@ test('nasazení rezervních jednotek respektuje dostupný počet',()=>{
  assert.equal(Core.deployUnit(s,'cruiser',2,1).ok,true);
  assert.equal(s.fleets[0].units.cruiser,2);
 });
+test('neutrální planetu lze kolonizovat a zaplatí se cena',()=>{
+ const s=fresh();const p=s.galaxy.find(x=>x.id==='peg-atlantis');
+ assert.equal(Core.colonizePlanet(s,p.id).ok,true);
+ assert.equal(p.status,'owned');assert.equal(p.owner,'SGC');
+ assert.equal(s.resources.naquadah,500);assert.equal(s.resources.trinium,250);
+});
+test('kolonizace odmítne nepřátelskou planetu i nedostatek zdrojů',()=>{
+ const s=fresh();
+ assert.equal(Core.colonizePlanet(s,'co-chu').ok,false);
+ s.resources.naquadah=0;
+ assert.equal(Core.colonizePlanet(s,'peg-atlantis').ok,false);
+});
+test('vítězství připojí nepřátelskou planetu a stav přežije normalizaci',()=>{
+ const s=fresh();s.fleets[0].units.battleship=5;
+ const result=Core.resolveBattle(s,1,'Chulak',100);
+ assert.equal(result.won,true);
+ assert.equal(s.galaxy.find(x=>x.name==='Chulak').status,'owned');
+ const loaded=Core.normalizeState(defaults,s);
+ assert.equal(loaded.galaxy.find(x=>x.name==='Chulak').status,'owned');
+});
