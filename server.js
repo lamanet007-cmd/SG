@@ -1,12 +1,25 @@
+'use strict';
 const express = require('express');
 const path = require('path');
 const app = express();
-const PORT = process.env.PORT || 3000;
+const PORT = Number(process.env.PORT) || 3000;
+const publicDir = path.join(__dirname, 'public');
 
-app.get('/healthz', (_req, res) => res.send('ok'));
-app.use(express.static(path.join(__dirname, 'public'), {
+app.disable('x-powered-by');
+app.get('/healthz', (_req, res) => res.status(200).type('text/plain').send('ok'));
+app.use(express.static(publicDir, {
   etag: true,
-  setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache') // prohlížeč si před použitím ověří, že má nejnovější soubor
+  maxAge: process.env.NODE_ENV === 'production' ? '1h' : 0,
+  setHeaders(res, filePath) {
+    if (filePath.endsWith('.html') || filePath.endsWith('.json')) {
+      res.setHeader('Cache-Control', 'no-cache');
+    }
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  }
 }));
-
+app.use((_req, res) => res.status(404).sendFile(path.join(publicDir, '404.html'), err => {
+  if (err) res.status(404).type('text/plain').send('Not found');
+}));
 app.listen(PORT, () => console.log('Stargate: Velení SGC běží na portu ' + PORT));
