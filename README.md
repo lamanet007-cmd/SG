@@ -1,7 +1,7 @@
 # Stellar Command – Velení SGC
 
 Česká browserová strategická hra ve světě Hvězdné brány, inspirovaná SGWG
-(Stargate Webgame) a přizpůsobená na mobil. Aktuální verze **22**.
+(Stargate Webgame) a přizpůsobená na mobil. Aktuální verze **23**.
 
 ## Spuštění
 - Node.js 18 nebo novější
@@ -68,6 +68,25 @@
   Žádné externí obrázky ani fonty.
 - **Beze změny:** herní mechaniky, balanc i uložená pozice (save klíč v21)
   zůstávají, postup se neztratí.
+
+## Verze 23 – strom výzkumu
+- **3 větve:** Vojenský, Ekonomika a Průzkum, každá s řetězem technologií
+  a předpoklady; úrovňové i jednorázové odemykací uzly, stavy
+  hotovo/dostupné/zamčené/probíhá/ve frontě.
+- **Čas a fronta:** výzkum trvá minuty, běží i po zavření hry, fronta
+  1 aktivní + 3 další, zrušení z fronty vrací vše, aktivního polovinu.
+  Platí se při zařazení. Rychlost určují laboratoře, inženýr a rasa
+  (ukazuje se Věda/min).
+- **Odemykání:** Asgardské paprsky odemknou vlajkovou loď třídy Daedalus,
+  ZPM reaktor odemkne budovu ZPM reaktor, Mezigalaktický most zlevní
+  kolonizaci jiných galaxií; senzory zlevní/odhalí průzkum.
+- **Speciální technologie rasy:** každá z 16 ras má vlastní technologii
+  (Země Iris štít brány, Goa'uldi Sarcophagus, Asgardi klonování posádky…)
+  se skutečným účinkem v jádru.
+- **AI zkoumá také** podle povahy rasy; úroveň výzkumu AI je vidět
+  v diplomacii a její síla tím roste.
+- **Save:** nový klíč v23, migrace z v21/v22 (i starších) zachová postup
+  a starý výzkum převede do stromu včetně doplnění předpokladů.
 
 ## Nasazení
 Projekt je připraven pro Render jako Node web service (`render.yaml`, free plan).

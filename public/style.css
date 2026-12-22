@@ -195,3 +195,17 @@ body{
     transition-duration:.001s !important;scroll-behavior:auto !important}
   .gate-pool,.chevron{animation:none !important}
 }
+
+/* ===== v23 strom výzkumu ===== */
+#bottom-nav button{font-size:11px;padding:6px 1px;min-width:0}
+.nav-icon{width:20px;height:20px}
+@media (max-width:420px){#bottom-nav button{font-size:10px}.nav-icon{width:18px;height:18px}}
+.tech-arrow{text-align:center;color:var(--accent);font-size:20px;line-height:1.1;margin:-2px 0}
+.tech-card{margin:6px 0}
+.tech-done{border-color:rgba(74,222,128,.65)}
+.tech-active{outline:2px solid var(--accent);box-shadow:0 0 0 4px rgba(56,189,248,.16),0 14px 34px rgba(0,0,0,.4)}
+.tech-queued{border-color:rgba(250,204,21,.6)}
+.tech-locked{opacity:.72}
+.locked-text{color:#facc15;font-size:13px;font-weight:600}
+.queue-line{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:8px 0;font-size:14px}
+.queue-line button{min-height:44px;flex:none}
