@@ -22,4 +22,4 @@ app.use(express.static(publicDir, {
 app.use((_req, res) => res.status(404).sendFile(path.join(publicDir, '404.html'), err => {
   if (err) res.status(404).type('text/plain').send('Not found');
 }));
-app.listen(PORT, () => console.log('Stellar Command v27 běží na portu ' + PORT));
+app.listen(PORT, () => console.log('Stellar Command v28 běží na portu ' + PORT));

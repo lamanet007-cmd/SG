@@ -63,12 +63,10 @@ footer{display:flex;justify-content:space-between;align-items:center;gap:10px;
 
 /* v21 design: vizuální planety, hrdinové, pilulky, vztahy, graf ceny */
 body{background:radial-gradient(900px 500px at 50% -120px,#1d3a66 0,var(--bg) 55%)}
-header{position:sticky;top:0;z-index:15;background:rgba(11,18,32,.97);
-  padding:10px 0 8px;margin:-14px -4px 0}
+header{padding:2px 0 8px}
 #resources-bar{border-radius:999px;gap:6px;padding:8px 10px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
 #resources-bar span{border:1px solid var(--border);border-radius:999px;padding:4px 10px;background:var(--surface2);font-size:13px}
 .card{border-radius:20px;box-shadow:0 12px 32px rgba(0,0,0,.32)}
-@keyframes fadein{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 button{transition:transform .12s ease,background .12s ease}
 button.primary{box-shadow:0 8px 20px rgba(56,189,248,.25)}
 .danger-btn{color:var(--danger);border-color:var(--danger)}
@@ -152,8 +150,7 @@ body{
 .gate-stat span{display:block;color:var(--muted);font-size:11px}
 .gate-stat strong{display:block;font-size:15px;margin-top:2px}
 .gate-overlay{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;gap:14px;
-  align-items:center;justify-content:center;background:rgba(3,8,20,.72);backdrop-filter:blur(3px);
-  animation:fadein .18s ease;pointer-events:none;padding:20px}
+  align-items:center;justify-content:center;background:rgba(3,8,20,.82);pointer-events:none;padding:20px}
 .gate-overlay .gate-ring{--gate-size:min(230px,70vw);position:relative;width:var(--gate-size);
   height:var(--gate-size);inset:auto;animation:gate-open .95s ease both}
 .gate-overlay-label{font-size:19px;font-weight:800;color:#fff;text-shadow:0 2px 14px rgba(0,0,0,.8);text-align:center}
@@ -215,3 +212,49 @@ body{
 .map-mission-dot{stroke:#fff;stroke-width:.5;cursor:pointer}
 .map-anomaly{cursor:pointer}
 .map-anomaly text{fill:#fde68a;font-size:5px;font-weight:800;text-anchor:middle;paint-order:stroke;stroke:rgba(3,8,20,.9);stroke-width:.8px}
+
+/* ===== v28 audit rozložení a designu (úzký mobil 360/390 px) ===== */
+html{-webkit-text-size-adjust:100%}
+body{line-height:1.45}
+#app{padding:14px 14px calc(132px + env(safe-area-inset-bottom))}
+@media (min-width:521px){#app{padding-bottom:96px}}
+h1,h2,h3,p,span,strong,button,.tag,.chip{overflow-wrap:break-word}
+button:focus-visible,.chip:focus-visible,[tabindex]:focus-visible{
+  outline:3px solid var(--accent);outline-offset:2px}
+button:disabled{opacity:.5}
+#resources-bar{border-radius:18px}
+#resources-bar span{min-width:0;white-space:normal}
+#notice{overflow-wrap:anywhere}
+.row{flex-wrap:wrap}
+.row>span{min-width:0;flex:1 1 150px}
+.row>strong{min-width:0;flex:0 1 auto;text-align:right;overflow-wrap:anywhere}
+.row:has(>.stepper){row-gap:6px}
+.row:has(>.stepper)>span{flex:1 1 120px}
+.stepper{flex:none;max-width:100%}
+.stepper .value{min-width:52px;overflow-wrap:anywhere}
+.btn-row button{flex:1 1 138px;min-width:0}
+.chip{max-width:100%;text-align:center}
+.tag{margin-bottom:6px;max-width:100%}
+.grid{grid-template-columns:1fr}
+@media (min-width:561px){.grid{grid-template-columns:1fr 1fr}}
+.tile p{margin:6px 0}
+.tile button{width:100%;margin-top:8px}
+.gate-stats{grid-template-columns:repeat(3,minmax(0,1fr))}
+.gate-stat{min-width:0}
+.gate-stat strong{overflow-wrap:anywhere;font-size:14px}
+.gate-center strong{overflow-wrap:anywhere}
+.queue-line{flex-wrap:wrap}
+.queue-line>span{min-width:0;flex:1 1 170px}
+.ranking-row{padding:8px 10px;border-radius:12px}
+.ranking-row.selected-card{outline-offset:0}
+.map-hit{fill:transparent;stroke:none}
+footer button{flex:0 1 auto}
+.race-card{overflow-wrap:anywhere}
+/* 8 záložek: na mobilu 4x2, čitelné popisky a ťukací cíle; na širším displeji jeden řádek */
+#bottom-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px}
+#bottom-nav button{min-height:50px;font-size:12px;min-width:0}
+@media (min-width:521px){
+  #bottom-nav{grid-template-columns:repeat(8,minmax(0,1fr))}
+  #bottom-nav button{font-size:12px}
+}
+@media (max-width:380px){#bottom-nav button{font-size:12px;padding:6px 1px}}

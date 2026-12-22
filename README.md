@@ -1,7 +1,7 @@
 # Stellar Command – Velení SGC
 
 Česká browserová strategická hra ve světě Hvězdné brány, inspirovaná SGWG
-(Stargate Webgame) a přizpůsobená na mobil. Aktuální verze **27**.
+(Stargate Webgame) a přizpůsobená na mobil. Aktuální verze **28**.
 
 ## Spuštění
 - Node.js 18 nebo novější
@@ -184,3 +184,12 @@
 ## Nasazení
 Projekt je připraven pro Render jako Node web service (`render.yaml`, free plan).
 Health check: `/healthz`.
+
+## Verze 28 – audit rozložení a designu
+- Kontrola všech obrazovek na úzké mobilní šířce: hlavička už není sticky a
+  nekryje čtení, spodní navigace s 8 záložkami je na mobilu 4×2 s čitelnými
+  popisky a ťukacími cíli, řádky/steppery/tlačítka se zalomí místo stlačení
+  do sloupce, budovy jsou na mobilu v jednom sloupci, žebříček a mapa mají
+  větší ťukací cíle, viditelné focus stavy.
+- Android Back / popstate vrací na předchozí záložku a obnoví scroll.
+- Bez nových mechanik; save klíč v27 zůstává, postup se zachová.

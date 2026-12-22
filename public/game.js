@@ -1,5 +1,5 @@
 'use strict';
-/* Stellar Command v27 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
+/* Stellar Command v28 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
 const SAVE_KEY = 'stellar_save_v27';
 const OLD_KEYS = ['stellar_save_v26', 'stellar_save_v25', 'stellar_save_v24', 'stellar_save_v23', 'stellar_save_v21', 'stellar_save_v20', 'stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
 let state = null;
@@ -259,6 +259,10 @@ function galaxyMap(galaxy) {
     halo.setAttribute('class', 'map-halo');
     halo.setAttribute('fill', planetOwnerColor(planet));
     group.appendChild(halo);
+    const hit = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    hit.setAttribute('cx', xy[0]); hit.setAttribute('cy', xy[1]);
+    hit.setAttribute('r', '7.5'); hit.setAttribute('class', 'map-hit');
+    group.appendChild(hit);
     const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
     dot.setAttribute('cx', xy[0]); dot.setAttribute('cy', xy[1]);
     dot.setAttribute('r', String(2.1 + Math.min(1.8, planet.population / 28)));
@@ -389,6 +393,9 @@ function initGame() {
     b.addEventListener('click', () => switchTab(b.dataset.tab));
   });
   $('reset-button').addEventListener('click', resetGame);
+  ui.tab = tabFromHash();
+  if (window.history && window.history.replaceState)
+    window.history.replaceState({ tab: ui.tab, scrollY: 0 }, '', '#' + ui.tab);
   renderAll();
   if (tickHandle) clearInterval(tickHandle);
   lastSignature = uiSignature();
@@ -416,7 +423,25 @@ function resetGame() {
   OLD_KEYS.forEach(k => localStorage.removeItem(k));
   location.reload();
 }
-function switchTab(tab) { ui.tab = tab; renderTab(); window.scrollTo(0, 0); }
+const TAB_IDS = ['home', 'planets', 'buildings', 'army', 'research', 'heroes', 'ai', 'campaign'];
+function tabFromHash() {
+  const tab = (window.location.hash || '').replace('#', '');
+  return TAB_IDS.includes(tab) ? tab : 'home';
+}
+function switchTab(tab, pushHistory) {
+  if (ui.tab === tab && pushHistory !== false) { window.scrollTo(0, 0); return; }
+  if (pushHistory !== false && window.history && window.history.pushState) {
+    window.history.replaceState({ tab: ui.tab, scrollY: window.scrollY }, '', '#' + ui.tab);
+    window.history.pushState({ tab: tab, scrollY: 0 }, '', '#' + tab);
+  }
+  ui.tab = tab; renderTab(); window.scrollTo(0, 0);
+}
+window.addEventListener('popstate', event => {
+  const tab = event.state && TAB_IDS.includes(event.state.tab) ? event.state.tab : tabFromHash();
+  ui.tab = tab;
+  if (state) renderTab();
+  window.scrollTo(0, event.state && event.state.scrollY ? event.state.scrollY : 0);
+});
 /* Podpis struktury obrazovky bez odpočtů a surovin – ty se mění každou sekundu
    a nesmí vyvolat překreslení celé stránky. */
 function uiSignature() {
@@ -1707,7 +1732,7 @@ function renderRanking(c) {
   row(head, 'Tvoje pořadí', ranking.playerRank + ' z ' + ranking.total);
   row(head, 'Vede', ranking.leader ? ranking.leader.name : '—');
   ranking.rows.forEach(r => {
-    const line = add(head, node('div', 'row' + (r.isPlayer ? ' selected-card' : '')));
+    const line = add(head, node('div', 'row ranking-row' + (r.isPlayer ? ' selected-card' : '')));
     const trend = r.trend > 0 ? ' ▲' + r.trend : r.trend < 0 ? ' ▼' + Math.abs(r.trend) : ' –';
     add(line, node('span', '', r.rank + '. ' + r.name + (r.isPlayer ? ' (ty)' : '') + trend));
     add(line, node('strong', '', fmt(r.score) + ' b.'));
