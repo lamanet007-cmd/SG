@@ -201,7 +201,7 @@ test('AI neútočí na hráče hned na začátku (ochranná lhůta)', () => {
   assert.equal(s.pendingAttacks.length, 0);
 });
 
-test('migrace v19 → v20 zachová postup a nabídne výběr rasy', () => {
+test('migrace v19 → v21 zachová postup a nabídne výběr rasy', () => {
   const old = {
     version: 'v19',
     resources: { naquadah: 3000, trinium: 1500, energy: 40, maxEnergy: 100 },
@@ -217,7 +217,7 @@ test('migrace v19 → v20 zachová postup a nabídne výběr rasy', () => {
     techFragments: 9, battleLogs: [], anomalies: [{ id: 2 }]
   };
   const s = Core.normalizeState(config, old, T0);
-  assert.equal(s.version, 'v20');
+  assert.equal(s.version, 'v21');
   assert.equal(s.needsRaceChoice, true);
   assert.equal(s.resources.naquadah, 3000);
   assert.equal(s.research.weapons.level, 2);
@@ -235,9 +235,9 @@ test('migrace v19 → v20 zachová postup a nabídne výběr rasy', () => {
   assert.equal(Core.playerPlanets(s).length, 2);
 });
 
-test('normalizace poškozeného savu v20', () => {
+test('normalizace poškozeného savu v21', () => {
   const damaged = {
-    version: 'v20', raceId: 'earth',
+    version: 'v21', raceId: 'earth',
     resources: { naquadah: -50, trinium: 'abc', energy: 99999 },
     morale: 500, planets: [{ id: 'home', status: 'owned', population: -3, buildings: { mineNaquadah: 99 } }],
     reserveUnits: { infantry: -5, ship: 3 },
@@ -256,7 +256,7 @@ test('normalizace poškozeného savu v20', () => {
   assert.equal(s.aiFactions.length, 15);
 });
 
-test('save v20 přežije normalizaci (round-trip)', () => {
+test('save v21 přežije normalizaci (round-trip)', () => {
   const s = fresh('asgard');
   Core.colonizePlanet(s, 'athos', 'home', 10);
   Core.recruitUnit(s, 'infantry', 5);
@@ -265,4 +265,178 @@ test('save v20 přežije normalizaci (round-trip)', () => {
   assert.equal(loaded.planets.find(p => p.id === 'athos').status, 'owned');
   assert.equal(loaded.unitQueue.length, 1);
   assert.equal(loaded.needsRaceChoice, false);
+});
+
+/* ---------- v21: hrdinové, obchod, diplomacie ---------- */
+test('v21 hrdinové: startovní dvojice, přiřazení, max 3 aktivní, nábor', () => {
+  const s = fresh('earth');
+  assert.equal(s.heroes.length, 2);
+  assert.equal(s.heroes[0].name, 'Samantha Carterová');
+  assert.equal(Core.activeHeroes(s).length, 2);
+  s.resources.naquadah = 100000; s.resources.trinium = 100000; s.techFragments = 50;
+  const pool = Core.heroPool(s);
+  assert.equal(pool.length, 3);
+  assert.equal(Core.recruitHero(s, pool[0].id).ok, true);
+  assert.equal(Core.assignHero(s, pool[0].id, 'empire').ok, true);
+  assert.equal(Core.activeHeroes(s).length, 3);
+  assert.equal(Core.recruitHero(s, Core.heroPool(s)[0].id).ok, true);
+  const fourth = s.heroes.find(h => h.assignment.type === 'none');
+  assert.equal(Core.assignHero(s, fourth.id, 'empire').ok, false); // max 3
+  assert.equal(Core.assignHero(s, s.heroes[0].id, 'none').ok, true);
+  assert.equal(Core.assignHero(s, fourth.id, 'fleet', 1).ok, true);
+  assert.equal(Core.assignHero(s, fourth.id, 'planet', 'chulak').ok, false); // cizí planeta
+});
+
+test('v21 hrdina bonus: správce zvýší produkci, inženýr zrychlí stavbu, velitel sílu', () => {
+  const plain = fresh('earth');
+  plain.heroes.forEach(h => { h.assignment = { type: 'none', targetId: null }; });
+  const boosted = fresh('earth');
+  boosted.resources.naquadah = 100000; boosted.resources.trinium = 100000; boosted.techFragments = 50;
+  const governor = Core.heroPool(boosted).find(d => d.role === 'governor');
+  Core.recruitHero(boosted, governor.id);
+  Core.assignHero(boosted, governor.id, 'empire');
+  assert.ok(Core.productionPerMinute(boosted).naquadah > Core.productionPerMinute(plain).naquadah);
+  const homePlain = plain.planets.find(p => p.id === 'home');
+  const homeBoosted = boosted.planets.find(p => p.id === 'home');
+  assert.ok(Core.buildingCost(boosted, homeBoosted, 'mineNaquadah').timeSec
+          < Core.buildingCost(plain, homePlain, 'mineNaquadah').timeSec);
+  plain.fleets[0].units.infantry = 10; boosted.fleets[0].units.infantry = 10;
+  assert.ok(Core.fleetPower(boosted, boosted.fleets[0]) > Core.fleetPower(plain, plain.fleets[0]));
+  /* Výroba jednotek se správcem je rychlejší. */
+  Core.recruitUnit(plain, 'infantry', 10);
+  Core.recruitUnit(boosted, 'infantry', 10);
+  assert.ok(boosted.unitQueue[0].totalSec < plain.unitQueue[0].totalSec);
+});
+
+test('v21 hrdina XP a level zvyšuje bonus', () => {
+  const s = fresh('earth');
+  const before = Core.heroBonuses(s).research;
+  Core.gainHeroXp(s, ['engineer'], 350);
+  const carter = s.heroes.find(h => h.role === 'engineer');
+  assert.equal(carter.level, 3);
+  assert.ok(Core.heroBonuses(s).research > before);
+});
+
+test('v21 trh: nákup/prodej, pohyb ceny, nedostatek surovin', () => {
+  const s = fresh('earth');
+  const priceBefore = Core.marketPrices(s).trinium;
+  const quote = Core.marketQuote(s, 'trinium', 'buy', 200);
+  const triBefore = s.resources.trinium;
+  const r = Core.marketTrade(s, 'trinium', 'buy', 200);
+  assert.equal(r.ok, true);
+  assert.equal(s.resources.trinium, triBefore + 200);
+  assert.equal(s.resources.naquadah, 1200 - quote.payAmount);
+  assert.ok(Core.marketPrices(s).trinium > priceBefore);
+  const sell = Core.marketTrade(s, 'trinium', 'sell', 100);
+  assert.equal(sell.ok, true);
+  assert.equal(Core.marketTrade(s, 'trinium', 'buy', 5000).ok, false);
+  assert.equal(Core.marketTrade(s, 'zlato', 'buy', 100).ok, false);
+});
+
+test('v21 smlouvání o AI nabídku zlepší cenu, max 2 kola', () => {
+  const s = fresh('earth');
+  Core.aiTurn(s, seqRng([0, 0.65, 0.1]));
+  const offer = s.messages.find(m => m.offer && m.status === 'pending');
+  assert.ok(offer);
+  const wantBefore = offer.offer.want.amount;
+  const r = Core.haggleOffer(s, offer.id, () => 0.99);
+  assert.equal(r.ok, true);
+  assert.equal(r.accepted, true);
+  assert.ok(offer.offer.want.amount < wantBefore);
+  Core.haggleOffer(s, offer.id, () => 0.99);
+  assert.equal(Core.haggleOffer(s, offer.id, () => 0.99).ok, false);
+});
+
+test('v21 diplomacie: dar, obchodní pakt, trasa vydělává, válka trasu ruší', () => {
+  const s = fresh('earth');
+  const tollan = Core.factionOf(s, 'tollan');
+  const relBefore = tollan.relation;
+  assert.equal(Core.diplomacyAction(s, 'tollan', 'gift', () => 0.5).accepted, true);
+  assert.ok(tollan.relation > relBefore);
+  assert.equal(Core.diplomacyAction(s, 'tollan', 'propose_trade', () => 0.99).accepted, true);
+  assert.equal(tollan.status, 'trade');
+  assert.ok(Core.tradeRouteIncome(s) > 0);
+  const naqBefore = s.resources.naquadah;
+  Core.tick(s, T0 + 10 * 60 * 1000, () => 0.99);
+  assert.ok(s.resources.naquadah > naqBefore);
+  assert.equal(Core.diplomacyAction(s, 'tollan', 'declare_war', () => 0.5).ok, true);
+  assert.equal(tollan.status, 'war');
+  assert.equal(Core.tradeRouteIncome(s), 0);
+  assert.equal(Core.diplomacyAction(s, 'tollan', 'offer_peace', () => 0.99).accepted, true);
+  assert.equal(tollan.status, 'neutral');
+});
+
+test('v21 diplomacie: odmítnutí aliance, tribut, porušení paktu útokem', () => {
+  const s = fresh('earth');
+  const wraith = Core.factionOf(s, 'wraith');
+  assert.equal(wraith.status, 'war');
+  const tollan = Core.factionOf(s, 'tollan');
+  const rejected = Core.diplomacyAction(s, 'tollan', 'propose_alliance', () => 0.01);
+  assert.equal(rejected.accepted, false);
+  /* Tribut: silný hráč uspěje. */
+  s.fleets[0].units.ship = 20;
+  const naqBefore = s.resources.naquadah;
+  const tribute = Core.diplomacyAction(s, 'tollan', 'demand_tribute', () => 0.99);
+  assert.equal(tribute.accepted, true);
+  assert.ok(s.resources.naquadah > naqBefore);
+  /* Porušení paktu: útok na Tollanu v paktu o neútočení. */
+  tollan.status = 'nonaggression'; tollan.relation = 40;
+  const othersBefore = Core.factionOf(s, 'asgard').relation;
+  const r = Core.attackPlanet(s, 'tollana', 1, 'envelop', () => 0.5);
+  assert.equal(r.ok, true);
+  assert.equal(r.brokePact, true);
+  assert.ok(tollan.relation < 0);
+  assert.ok(Core.factionOf(s, 'asgard').relation < othersBefore);
+});
+
+test('v21 spojenec neútočí a nákup jednotek od AI respektuje kapacitu', () => {
+  const s = fresh('earth');
+  Core.colonizePlanet(s, 'abydos', 'home', 10);
+  s.ageSec = 7200;
+  const goauld = Core.factionOf(s, 'goauld');
+  goauld.status = 'alliance'; goauld.relation = 80;
+  for (let i = 0; i < 30; i++) Core.aiTurn(s, seqRng([0, 0.95, 0.01]));
+  assert.equal(s.pendingAttacks.length, 0);
+  s.resources.naquadah = 100000; s.resources.trinium = 100000;
+  const infBefore = s.reserveUnits.infantry;
+  assert.equal(Core.buyUnitsFromAi(s, 'tollan', 'infantry', 5).ok, true);
+  assert.equal(s.reserveUnits.infantry, infBefore + 5);
+  assert.equal(Core.buyUnitsFromAi(s, 'tollan', 'ship', 50).ok, false); // kapacita loděnice
+  goauld.status = 'war';
+  assert.equal(Core.buyUnitsFromAi(s, 'goauld', 'infantry', 1).ok, false); // válka
+});
+
+test('v21 migrace v20 → v21 zachová postup, přidá hrdiny/vztahy/trh', () => {
+  const v20 = fresh('earth');
+  Core.colonizePlanet(v20, 'abydos', 'home', 10);
+  v20.version = 'v20';
+  delete v20.heroes; delete v20.market;
+  v20.aiFactions.forEach(f => { f.relation = 75; delete f.status; });
+  const s = Core.normalizeState(config, JSON.parse(JSON.stringify(v20)), T0);
+  assert.equal(s.version, 'v21');
+  assert.equal(s.raceId, 'earth');
+  assert.equal(s.planets.find(p => p.id === 'abydos').status, 'owned');
+  assert.equal(s.heroes.length, 2);
+  assert.ok(s.market.priceTrinium > 0);
+  assert.equal(Core.factionOf(s, 'tollan').relation, 50); // 75 → 50 v nové škále
+  assert.ok(Core.factionOf(s, 'tollan').status);
+});
+
+test('v21 poškozený save: hrdinové, trh i vztahy se normalizují', () => {
+  const damaged = {
+    version: 'v21', raceId: 'earth',
+    heroes: [
+      { raceId: 'earth', role: 'engineer', level: 99, xp: -5, assignment: { type: 'planet', targetId: 'neexistuje' } },
+      { raceId: 'earth', role: 'nesmysl', level: 1 },
+      { raceId: 'wraith', role: 'commander', level: 1 }
+    ],
+    market: { priceTrinium: 99999, history: 'nesmysl' },
+    aiFactions: [{ raceId: 'tollan', power: 100, relation: 500, status: 'nesmysl' }]
+  };
+  const s = Core.normalizeState(config, damaged, T0);
+  assert.equal(s.heroes.length, 1);
+  assert.equal(s.heroes[0].level, 10);
+  assert.equal(s.market.priceTrinium, 320);
+  assert.equal(Core.factionOf(s, 'tollan').relation, 100);
+  assert.ok(Core.DIPLOMACY_STATES[Core.factionOf(s, 'tollan').status]);
 });

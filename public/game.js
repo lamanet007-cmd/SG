@@ -1,7 +1,7 @@
 'use strict';
-/* Stellar Command v20 – mobilní UI. Logika je v game-core.js (GameCore). */
-const SAVE_KEY = 'stellar_save_v20';
-const OLD_KEYS = ['stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
+/* Stellar Command v21 – mobilní UI. Logika je v game-core.js (GameCore). */
+const SAVE_KEY = 'stellar_save_v21';
+const OLD_KEYS = ['stellar_save_v20', 'stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
 let state = null;
 let tickHandle = null;
 let saveCounter = 0;
@@ -9,7 +9,8 @@ const ui = {
   tab: 'home', galaxy: 'Vše', buildingPlanetId: 'home',
   colonizePlanetId: null, colonizeSourceId: 'home', settlers: 10,
   attackPlanetId: null, attackFleetId: 1, strategyId: 'envelop',
-  recruitQty: { infantry: 10, universal: 2, ship: 1 }, deployFleetId: 1
+  recruitQty: { infantry: 10, universal: 2, ship: 1 }, deployFleetId: 1,
+  aiTab: 'diplomacy', marketResource: 'trinium', marketQty: 200, buyUnitQty: 5
 };
 const $ = id => document.getElementById(id);
 const fmt = n => Math.floor(Number(n) || 0).toLocaleString('cs-CZ');
@@ -114,14 +115,14 @@ function switchTab(tab) { ui.tab = tab; renderTab(); window.scrollTo(0, 0); }
 function renderTab() {
   const picker = state.needsRaceChoice;
   $('race-picker').hidden = !picker;
-  ['home', 'planets', 'buildings', 'army', 'ai'].forEach(t => {
+  ['home', 'planets', 'buildings', 'army', 'heroes', 'ai'].forEach(t => {
     $('tab-' + t).hidden = picker || t !== ui.tab;
   });
   document.querySelectorAll('#bottom-nav button').forEach(b => {
     b.classList.toggle('active', b.dataset.tab === ui.tab);
   });
   if (picker) { renderRacePicker(); return; }
-  ({ home: renderHome, planets: renderPlanets, buildings: renderBuildings, army: renderArmy, ai: renderAi })[ui.tab]();
+  ({ home: renderHome, planets: renderPlanets, buildings: renderBuildings, army: renderArmy, heroes: renderHeroes, ai: renderAi })[ui.tab]();
 }
 function renderAll() { renderResources(); renderTab(); }
 function renderResources() {
@@ -134,6 +135,8 @@ function renderResources() {
   $('res-fragments').textContent = fmt(state.techFragments);
   const race = GameCore.raceById(state.raceId);
   $('race-line').textContent = race ? 'Rasa: ' + race.name : 'Rasa zatím nezvolena';
+  const prod = GameCore.productionPerMinute(state);
+  $('res-income').textContent = '+' + fmt1(prod.naquadah + GameCore.tradeRouteIncome(state) - GameCore.upkeepPerMinute(state)) + ' Naq/min';
 }
 
 function bonusText(race) {
@@ -165,6 +168,12 @@ function renderHome() {
   c.replaceChildren();
   const race = GameCore.raceById(state.raceId);
   const prod = GameCore.productionPerMinute(state);
+  const homePlanet = GameCore.playerPlanets(state)[0];
+  if (homePlanet) {
+    const visual = add(c, node('div', 'planet-visual ' + planetVisualClass(homePlanet)));
+    add(visual, node('strong', '', homePlanet.name));
+    add(visual, node('span', '', homePlanet.galaxy + ' · ' + homePlanet.type));
+  }
   const main = card(c, 'Stav impéria');
   row(main, 'Rasa', race ? race.name : '—');
   row(main, 'Tvé planety', GameCore.playerPlanets(state).length + ' z ' + state.planets.length);
@@ -180,6 +189,20 @@ function renderHome() {
         (planet ? planet.name : '?') + ' (síla ~' + atk.power + '), dorazí za ' + fmtTime(atk.remainingSec) +
         '. Tvá obrana: ' + fmt(GameCore.defensePower(state, planet)) + '.'));
     });
+  }
+  const heroCard = card(c, 'Aktivní hrdinové');
+  const actives = GameCore.activeHeroes(state);
+  if (!actives.length) add(heroCard, node('p', 'muted', 'Žádný hrdina není přiřazen. Přiřaď je v záložce Hrdinové.'));
+  actives.forEach(h => add(heroCard, heroLine(h)));
+  add(heroCard, button('Spravovat hrdiny', () => switchTab('heroes'), 'primary'));
+  const routes = GameCore.tradeRoutes(state);
+  if (routes.length) {
+    const routeCard = card(c, 'Obchodní trasy');
+    routes.forEach(r => {
+      const rr = GameCore.raceById(r.raceId);
+      row(routeCard, rr ? rr.name : r.raceId, '+' + fmt(r.incomePerMinute) + ' Naq/min');
+    });
+    row(routeCard, 'Celkem', '+' + fmt(GameCore.tradeRouteIncome(state)) + ' Naq/min');
   }
   const heg = card(c, 'Hegemonie galaxií');
   const data = GameCore.hegemony(state);
@@ -235,7 +258,10 @@ function renderPlanets() {
     .filter(p => ui.galaxy === 'Vše' || p.galaxy === ui.galaxy)
     .forEach(planet => {
       const status = planetStatus(planet);
-      const cardEl = card(c, planet.name);
+      const cardEl = card(c, '');
+      const visual = add(cardEl, node('div', 'planet-visual small ' + planetVisualClass(planet)));
+      add(visual, node('strong', '', planet.name));
+      add(visual, node('span', '', planet.galaxy + ' · sektor ' + planet.sector));
       const tags = add(cardEl, node('p', ''));
       add(tags, node('span', 'tag ' + status.cls, status.label));
       add(tags, node('span', 'tag', planet.galaxy + ' · sektor ' + planet.sector));
@@ -419,43 +445,247 @@ function renderArmy() {
 }
 
 function resourceName(key) { return key === 'naquadah' ? 'Naquadah' : 'Trinium'; }
+function planetVisualClass(planet) {
+  const t = (planet.type || '') + ' ' + (planet.galaxy || '');
+  if (t.includes('oceán')) return 'ocean';
+  if (t.includes('pouš')) return 'desert';
+  if (t.includes('les') || t.includes('zeměděl')) return 'forest';
+  if (t.includes('vojensk') || t.includes('průmysl')) return 'industrial';
+  if (t.includes('výzkum') || t.includes('posvátn')) return 'mystic';
+  return 'rocky';
+}
+function initials(name) {
+  return name.replace(/[^A-Za-zÁ-Žá-ž ]/g, '').split(/\s+/).filter(Boolean).slice(0, 2)
+    .map(w => w[0].toUpperCase()).join('') || '?';
+}
+function heroBonusText(hero) {
+  const def = GameCore.HERO_ROLES[hero.role];
+  const scale = 1 + (hero.level - 1) * 0.25;
+  const labels = { production:'výroba', buildSpeed:'rychlost staveb', recruitSpeed:'výroba jednotek',
+    research:'výzkum', trade:'obchodní ceny', diplomacy:'diplomacie', attack:'útok',
+    defense:'obrana', colonize:'sleva kolonizace' };
+  const parts = Object.keys(labels).filter(k => def[k])
+    .map(k => labels[k] + ' +' + Math.round(def[k] * scale * 100) + ' %');
+  if (def.morale) parts.push('morálka +' + Math.round(def.morale * scale));
+  return parts.join(' · ');
+}
+function assignmentText(hero) {
+  const a = hero.assignment;
+  if (a.type === 'empire') return 'celé impérium';
+  if (a.type === 'planet') {
+    const p = state.planets.find(pl => pl.id === a.targetId);
+    return 'planeta ' + (p ? p.name : '?');
+  }
+  if (a.type === 'fleet') {
+    const f = state.fleets.find(fl => fl.id === Number(a.targetId));
+    return 'flotila ' + (f ? f.name : '?');
+  }
+  return 'nepřiřazen';
+}
+function heroLine(hero) {
+  const wrap = node('div', 'hero-line');
+  add(wrap, node('div', 'avatar', initials(hero.name)));
+  const body = add(wrap, node('div', 'hero-body'));
+  add(body, node('strong', '', hero.name + ' · úroveň ' + hero.level));
+  add(body, node('span', 'muted', GameCore.HERO_ROLES[hero.role].name + ' – ' + assignmentText(hero)));
+  add(body, node('span', 'bonus-text', heroBonusText(hero)));
+  const bar = add(body, node('div', 'progress'));
+  const fill = add(bar, node('i', ''));
+  fill.style.width = hero.level >= 10 ? '100%' : Math.round(hero.xp / (hero.level * 100) * 100) + '%';
+  add(body, node('small', 'muted', hero.level >= 10 ? 'max. úroveň' : 'XP ' + Math.floor(hero.xp) + ' / ' + (hero.level * 100)));
+  return wrap;
+}
+function renderHeroes() {
+  const c = $('heroes-content');
+  c.replaceChildren();
+  const bonuses = GameCore.heroBonuses(state);
+  const head = card(c, 'Tvoji hrdinové');
+  add(head, node('p', 'muted', 'Aktivní mohou být nejvýš 3. Bonusy se skutečně počítají do výroby, staveb, výzkumu, obchodu i boje a rostou s úrovní.'));
+  row(head, 'Aktivní', GameCore.activeHeroes(state).length + ' / 3');
+  row(head, 'Bonus výroby (impérium)', '+' + Math.round(bonuses.production * 100) + ' %');
+  row(head, 'Bonus výzkumu', '+' + Math.round(bonuses.research * 100) + ' %');
+  row(head, 'Bonus obchodu', '+' + Math.round(bonuses.trade * 100) + ' %');
+  state.heroes.forEach(hero => {
+    const cardEl = card(c, '');
+    add(cardEl, heroLine(hero));
+    add(cardEl, node('p', 'muted', 'Přiřadit na:'));
+    const options = [{ label: 'Impérium', value: 'empire:' }]
+      .concat(GameCore.playerPlanets(state).map(p => ({ label: p.name, value: 'planet:' + p.id })))
+      .concat(state.fleets.map(f => ({ label: f.name, value: 'fleet:' + f.id })))
+      .concat([{ label: 'Odvolat', value: 'none:' }]);
+    const current = hero.assignment.type + ':' + (hero.assignment.targetId || '');
+    chips(cardEl, options, current, value => {
+      const parts = value.split(':');
+      runAction(GameCore.assignHero(state, hero.id, parts[0], parts[1] || null),
+        hero.name + ' – přiřazení změněno.');
+    });
+  });
+  const pool = GameCore.heroPool(state);
+  if (pool.length) {
+    const recruit = card(c, 'Naverbovat hrdinu');
+    const cost = GameCore.heroRecruitCost(state);
+    add(recruit, node('p', 'muted', 'Cena: ' + fmt(cost.naquadah) + ' Naq / ' + fmt(cost.trinium) + ' Tri' +
+      (cost.fragments ? ' / ' + cost.fragments + ' fragmentů' : '') + '.'));
+    pool.forEach(def => {
+      const fake = { ...def, level: 1, xp: 0, assignment: { type: 'none', targetId: null } };
+      add(recruit, heroLine(fake));
+      add(recruit, button('Naverbovat: ' + def.name, () => {
+        runAction(GameCore.recruitHero(state, def.id), def.name + ' se připojil k tvému impériu. Přiřaď ho výše.');
+      }, 'primary'));
+    });
+  }
+}
+
+function relationClass(relation) { return relation >= 25 ? 'rel-good' : relation <= -25 ? 'rel-bad' : 'rel-mid'; }
 function renderAi() {
   const c = $('ai-content');
   c.replaceChildren();
+  chips(c, [
+    { label: 'Diplomacie', value: 'diplomacy' },
+    { label: 'Obchod', value: 'trade' },
+    { label: 'Zprávy', value: 'messages' }
+  ], ui.aiTab, tab => { ui.aiTab = tab; renderAi(); });
+  if (ui.aiTab === 'trade') renderTrade(c);
+  else if (ui.aiTab === 'messages') renderMessages(c);
+  else renderDiplomacy(c);
+}
+function renderMessages(c) {
   const messages = card(c, 'Zprávy a nabídky');
   if (!state.messages.length) add(messages, node('p', 'muted', 'Zatím žádné zprávy. AI rasy se ozvou samy.'));
-  state.messages.slice(0, 15).forEach(msg => {
+  state.messages.slice(0, 20).forEach(msg => {
     const entry = add(messages, node('div', 'log-entry'));
     add(entry, node('strong', '', msg.title));
     add(entry, node('p', '', msg.text));
     if (msg.offer && msg.status === 'pending') {
       const btns = add(entry, node('div', 'btn-row'));
-      add(btns, button('Přijmout obchod', () => runAction(GameCore.acceptOffer(state, msg.id), 'Obchod přijat.')));
+      add(btns, button(msg.offer.type === 'diplomacy' ? 'Přijmout návrh' : 'Přijmout obchod',
+        () => runAction(GameCore.acceptOffer(state, msg.id), 'Přijato.')));
+      if (msg.offer.type !== 'diplomacy') {
+        add(btns, button('Smlouvat o lepší cenu', () => {
+          const r = GameCore.haggleOffer(state, msg.id);
+          if (!r.ok) { notify(r.reason); return; }
+          saveGame(); renderAll();
+          notify(r.accepted ? 'Smlouvání uspělo – cena je lepší.' : r.text);
+        }));
+      }
       add(btns, button('Odmítnout', () => runAction(GameCore.declineOffer(state, msg.id), 'Nabídka odmítnuta.')));
     } else if (msg.offer) {
-      add(entry, node('small', '', msg.status === 'accepted' ? 'Obchod přijat.' : 'Nabídka odmítnuta.'));
+      add(entry, node('small', '', msg.status === 'accepted' ? 'Přijato.' : 'Odmítnuto.'));
     }
   });
-
-  const trade = card(c, 'Vlastní směna surovin');
-  add(trade, node('p', 'muted', 'Trh si bere poplatek: 100 Naquadahu → 65 Trinia, 100 Trinia → 130 Naquadahu.'));
-  const btns = add(trade, node('div', 'btn-row'));
-  add(btns, button('100 Naq → Tri', () => {
-    const r = GameCore.exchange(state, 'naquadah', 100);
-    runAction(r, 'Směněno: získáno ' + (r.received || 0) + ' Trinia.');
+}
+function priceChart() {
+  const history = state.market.history;
+  const values = history.map(h => h.trinium);
+  const min = Math.min(...values), max = Math.max(...values);
+  const range = Math.max(1, max - min);
+  const points = values.map((v, i) => {
+    const x = values.length === 1 ? 0 : i / (values.length - 1) * 300;
+    const y = 56 - (v - min) / range * 48;
+    return x.toFixed(1) + ',' + y.toFixed(1);
+  }).join(' ');
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 300 64');
+  svg.setAttribute('class', 'price-chart');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', 'Graf vývoje ceny Trinia');
+  const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+  line.setAttribute('points', points);
+  line.setAttribute('fill', 'none');
+  line.setAttribute('stroke', 'currentColor');
+  line.setAttribute('stroke-width', '3');
+  svg.appendChild(line);
+  return svg;
+}
+function renderTrade(c) {
+  const prices = GameCore.marketPrices(state);
+  const market = card(c, 'Obchodní trh');
+  add(market, node('p', 'muted', 'Ceny se hýbou podle nabídky, poptávky, tvých obchodů a válek. Diplomat a obchodní pakty ceny zlepšují.'));
+  row(market, 'Trinium (za 100 ks)', fmt(prices.trinium) + ' Naq');
+  row(market, 'Naquadah (za 100 ks)', fmt(prices.naquadah) + ' Tri');
+  add(market, priceChart());
+  chips(market, [
+    { label: 'Trinium', value: 'trinium' }, { label: 'Naquadah', value: 'naquadah' }
+  ], ui.marketResource, r => { ui.marketResource = r; renderAi(); });
+  const r = add(market, node('div', 'row'));
+  add(r, node('span', '', 'Množství'));
+  add(r, stepper(ui.marketQty, 50, 10, 2000, v => { ui.marketQty = v; renderAi(); }, ' ks'));
+  const buy = GameCore.marketQuote(state, ui.marketResource, 'buy', ui.marketQty);
+  const sell = GameCore.marketQuote(state, ui.marketResource, 'sell', ui.marketQty);
+  const btns = add(market, node('div', 'btn-row'));
+  add(btns, button('Koupit ' + ui.marketQty + ' ' + resourceName(ui.marketResource) + ' za ' +
+    fmt(buy.payAmount) + ' ' + resourceName(buy.payResource), () => {
+    runAction(GameCore.marketTrade(state, ui.marketResource, 'buy', ui.marketQty), 'Nákup dokončen.');
+  }, 'primary'));
+  add(btns, button('Prodat ' + ui.marketQty + ' ' + resourceName(ui.marketResource) + ' za ' +
+    fmt(sell.receiveAmount) + ' ' + resourceName(sell.receiveResource), () => {
+    runAction(GameCore.marketTrade(state, ui.marketResource, 'sell', ui.marketQty), 'Prodej dokončen.');
   }));
-  add(btns, button('100 Tri → Naq', () => {
-    const r = GameCore.exchange(state, 'trinium', 100);
-    runAction(r, 'Směněno: získáno ' + (r.received || 0) + ' Naquadahu.');
-  }));
 
-  const factions = card(c, 'AI rasy');
-  state.aiFactions.slice().sort((a, b) => b.power - a.power).forEach(faction => {
+  const routes = card(c, 'Obchodní trasy');
+  const routeList = GameCore.tradeRoutes(state);
+  if (!routeList.length) add(routes, node('p', 'muted', 'Žádná trasa. Uzavři obchodní pakt nebo alianci v Diplomacii a trasa začne vydělávat.'));
+  routeList.forEach(route => {
+    const race = GameCore.raceById(route.raceId);
+    row(routes, (race ? race.name : route.raceId) + ' (' + GameCore.DIPLOMACY_STATES[route.status] + ')',
+      '+' + fmt(route.incomePerMinute) + ' Naq/min');
+  });
+  if (routeList.length) row(routes, 'Celkový příjem tras', '+' + fmt(GameCore.tradeRouteIncome(state)) + ' Naq/min');
+
+  const units = card(c, 'Nákup jednotek od AI');
+  add(units, node('p', 'muted', 'Okamžité dodání do rezervy. S rasou ve válce obchodovat nelze a jednotky se musí vejít do kasáren/loděnic.'));
+  const qr = add(units, node('div', 'row'));
+  add(qr, node('span', '', 'Počet'));
+  add(qr, stepper(ui.buyUnitQty, 1, 1, 50, v => { ui.buyUnitQty = v; renderAi(); }, ' ks'));
+  state.aiFactions.filter(f => f.status !== 'war').slice(0, 6).forEach(faction => {
+    const race = GameCore.raceById(faction.raceId);
+    add(units, node('p', '', (race ? race.name : faction.raceId) + ' · vztah ' + faction.relation));
+    const btns2 = add(units, node('div', 'btn-row'));
+    GameCore.UNIT_KEYS.forEach(key => {
+      add(btns2, button('Koupit ' + ui.buyUnitQty + '× ' + GameCore.UNITS[key].name, () => {
+        const result = GameCore.buyUnitsFromAi(state, faction.raceId, key, ui.buyUnitQty);
+        runAction(result, 'Jednotky dodány do rezervy.');
+      }));
+    });
+  });
+}
+function renderDiplomacy(c) {
+  const head = card(c, 'Diplomacie');
+  add(head, node('p', 'muted', 'Vztah −100 až +100. Spojenec a pakt o neútočení na tebe neútočí, obchodní pakt a aliance dávají obchodní trasu. Útok na rasu v paktu je porušení a vztahy se všemi klesnou.'));
+  row(head, 'Tvá moc', fmt(GameCore.playerPower(state)));
+  state.aiFactions.slice().sort((a, b) => b.relation - a.relation).forEach(faction => {
     const race = GameCore.raceById(faction.raceId);
     const planets = state.planets.filter(p => p.status === 'ai' && p.ownerRaceId === faction.raceId).length;
-    const r = add(factions, node('div', 'row'));
-    add(r, node('span', '', race ? race.name : faction.raceId));
-    add(r, node('strong', '', planets + ' planet · síla ' + fmt(faction.power) + ' · vztah ' + faction.relation));
+    const cardEl = card(c, race ? race.name : faction.raceId);
+    const tags = add(cardEl, node('p', ''));
+    add(tags, node('span', 'tag ' + (faction.status === 'war' ? 'ai' : faction.status === 'alliance' || faction.status === 'trade' ? 'player' : 'neutral'),
+      GameCore.DIPLOMACY_STATES[faction.status]));
+    add(tags, node('span', 'tag', planets + ' planet · síla ' + fmt(faction.power)));
+    const relRow = add(cardEl, node('div', 'row'));
+    add(relRow, node('span', '', 'Vztah'));
+    add(relRow, node('strong', relationClass(faction.relation), String(faction.relation)));
+    const bar = add(cardEl, node('div', 'progress relation-bar'));
+    const fill = add(bar, node('i', relationClass(faction.relation)));
+    fill.style.width = Math.round((faction.relation + 100) / 2) + '%';
+    const actions = [];
+    actions.push(['Dar (200 Naq / 100 Tri)', 'gift']);
+    if (faction.status === 'war') actions.push(['Nabídnout mír', 'offer_peace']);
+    if (faction.status === 'neutral') {
+      actions.push(['Pakt o neútočení', 'propose_nonaggression']);
+      actions.push(['Obchodní pakt', 'propose_trade']);
+    }
+    if (faction.status === 'nonaggression') actions.push(['Obchodní pakt', 'propose_trade']);
+    if (faction.status === 'trade') actions.push(['Aliance', 'propose_alliance']);
+    if (faction.status !== 'war') actions.push(['Požadovat tribut', 'demand_tribute']);
+    if (faction.status !== 'war') actions.push(['Vyhlásit válku', 'declare_war']);
+    const btns = add(cardEl, node('div', 'btn-row'));
+    actions.forEach(([label, action]) => {
+      add(btns, button(label, () => {
+        const result = GameCore.diplomacyAction(state, faction.raceId, action);
+        if (!result.ok) { notify(result.reason); return; }
+        saveGame(); renderAll(); notify(result.text);
+      }, action === 'declare_war' ? 'danger-btn' : ''));
+    });
   });
 }
 

@@ -1,10 +1,35 @@
 {
-  "version": "v20",
-  "startingResources": { "naquadah": 1200, "trinium": 650, "energy": 60 },
-  "colonizeBase": { "naquadah": 500, "trinium": 250 },
+  "version": "v21",
+  "startingResources": {
+    "naquadah": 1200,
+    "trinium": 650,
+    "energy": 60
+  },
+  "colonizeBase": {
+    "naquadah": 500,
+    "trinium": 250
+  },
   "anomalies": [
-    { "id": 1, "name": "Starověká pevnost", "desc": "Opuštěná základna plná technologií.", "rewardType": "techFragments", "rewardValue": 5 },
-    { "id": 2, "name": "Naleziště krystalů", "desc": "Zóna bohatá na volný naquadah.", "rewardType": "naquadah", "rewardValue": 500 },
-    { "id": 3, "name": "Anomální zóna", "desc": "Nestabilní prostor prověří posádku.", "rewardType": "trinium", "rewardValue": 150 }
+    {
+      "id": 1,
+      "name": "Starověká pevnost",
+      "desc": "Opuštěná základna plná technologií.",
+      "rewardType": "techFragments",
+      "rewardValue": 5
+    },
+    {
+      "id": 2,
+      "name": "Naleziště krystalů",
+      "desc": "Zóna bohatá na volný naquadah.",
+      "rewardType": "naquadah",
+      "rewardValue": 500
+    },
+    {
+      "id": 3,
+      "name": "Anomální zóna",
+      "desc": "Nestabilní prostor prověří posádku.",
+      "rewardType": "trinium",
+      "rewardValue": 150
+    }
   ]
 }

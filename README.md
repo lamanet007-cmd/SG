@@ -1,7 +1,7 @@
 # Stellar Command – Velení SGC
 
 Česká browserová strategická hra ve světě Hvězdné brány, inspirovaná SGWG
-(Stargate Webgame) a přizpůsobená na mobil. Aktuální verze **20**.
+(Stargate Webgame) a přizpůsobená na mobil. Aktuální verze **21**.
 
 ## Spuštění
 - Node.js 18 nebo novější
@@ -36,6 +36,25 @@
   velké karty a tlačítka, počty přes +/−, žádné tabulky ani psaní čísel.
 - **Save:** nový klíč v20, migrace z v19/v18/v17 zachová suroviny, planety,
   výzkum i jednotky; rasu si hráč vybere při prvním spuštění v20 bez ztráty postupu.
+
+## Verze 21 – hrdinové, obchod, diplomacie, nový design
+- **Hrdinové:** každá rasa má 5 hrdinů (inženýr, velitel, diplomat, správce,
+  průzkumník; u Země Carterová, O'Neill, Daniel, Teal'c, McKay). Start se 2,
+  další za suroviny/fragmenty, max 3 aktivní, přiřazení na planetu/flotilu/
+  impérium, XP a levely. Bonusy se počítají do výroby, rychlosti staveb i
+  výroby jednotek, výzkumu, obchodu, diplomacie, boje a kolonizace.
+- **Obchod:** živý trh s cenami Naquadahu a Trinia, grafem vývoje, nákupem/
+  prodejem přes +/−, smlouváním o AI nabídky, obchodními trasami z paktů
+  (pasivní příjem, válka trasu ruší) a nákupem jednotek od AI.
+- **Diplomacie:** vztahy −100..+100, válka/neutrální/pakt o neútočení/
+  obchodní pakt/aliance, dary, tribut, mír, vyhlášení války, AI návrhy paktů.
+  Spojenec neútočí, porušení paktu zhorší vztahy se všemi.
+- **Design:** vizuální karty planet, hrdinové s avatary a XP pruhem, suroviny
+  v pilulkách včetně příjmu/min, graf ceny, barevné vztahy, spodní navigace
+  Domů / Planety / Stavby / Armáda / Hrdinové / AI (Obchod/Diplomacie/Zprávy).
+- **Save:** nový klíč v21, migrace z v20 zachová rasu, suroviny, planety,
+  budovy, výzkum, jednotky, flotily i zprávy; hrdinové, vztahy a trh se
+  inicializují při prvním spuštění v21.
 
 ## Nasazení
 Projekt je připraven pro Render jako Node web service (`render.yaml`, free plan).

@@ -1,14 +1,18 @@
 {
   "name": "stargate-veleni-sgc",
-  "version": "20.0.0",
+  "version": "21.0.0",
   "private": true,
-  "description": "Stellar Command – Stargate browser strategy jako SGWG, mobilní, s AI rasami",
+  "description": "Stellar Command – Stargate browser strategy jako SGWG, mobilní, s AI rasami, hrdiny, obchodem a diplomacií",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "test": "node --test",
     "check": "node --check server.js && node --check public/game-core.js && node --check public/game.js"
   },
-  "engines": { "node": ">=18" },
-  "dependencies": { "express": "^4.21.2" }
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
 }
