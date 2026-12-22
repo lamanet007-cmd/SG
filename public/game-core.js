@@ -1,5 +1,5 @@
 'use strict';
-/* Stellar Command v23 – čisté herní jádro (prohlížeč i Node testy).
+/* Stellar Command v24 – čisté herní jádro (prohlížeč i Node testy).
    AI běží offline v prohlížeči, žádný server ani placené API. */
 (function (root, factory) {
   const api = factory();
@@ -7,7 +7,7 @@
   if (root) root.GameCore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
 
-  const VERSION = 'v23';
+  const VERSION = 'v24';
   const UNIT_KEYS = ['infantry', 'universal', 'ship', 'capital'];
   const BUILDING_KEYS = ['mineNaquadah', 'mineTrinium', 'powerPlant', 'housing', 'barracks', 'shipyard', 'researchLab', 'stargate', 'zpmReactor'];
   const LEGACY_RESEARCH_KEYS = ['weapons', 'shields', 'hyperdrive', 'urbanization', 'mining'];
@@ -23,7 +23,7 @@
     { id:'tollan',     name:'Tollánská republika',    home:'Tollana',   mining:0.95, army:0.85, research:1.3,  diplomacy:1.1, morale:5,  aggression:0.2,  units:['Tollánský strážce','Iontový kluzák','Tollánský křižník'] },
     { id:'optric',     name:'Optrické impérium',      home:'Optrica',   mining:1.15, army:1.05, research:1.0,  diplomacy:0.8, morale:0,  aggression:0.6,  units:['Optrický legionář','Optrický stíhač','Optrická loď'] },
     { id:'aschen',     name:'Aschenská konfederace',  home:'Aschen Prime', mining:1.2, army:0.9, research:1.15, diplomacy:0.9, morale:0, aggression:0.45, units:['Aschenský voják','Aschenský kluzák','Aschenská loď'] },
-    { id:'genii',      name:'Genii',                  home:'Genii Prime', mining:1.05, army:1.1, research:0.9, diplomacy:0.8, morale:0,  aggression:0.65, units:['Genijský voják','Genijský stíhač','Genijská loď'] },
+    { id:'genii', x:30, y:45,      name:'Genii',                  home:'Genii Prime', mining:1.05, army:1.1, research:0.9, diplomacy:0.8, morale:0,  aggression:0.65, units:['Genijský voják','Genijský stíhač','Genijská loď'] },
     { id:'travelers',  name:'Cestovatelé',            home:'Flotila Cestovatelů', mining:0.9, army:1.1, research:1.0, diplomacy:1.0, morale:5, aggression:0.4, units:['Cestovatel','Cestovatelský stíhač','Generační loď'] },
     { id:'outcasts',   name:'Vyvrhelové',             home:'Útočiště',  mining:1.1,  army:1.15, research:0.85, diplomacy:0.6, morale:-5, aggression:0.8,  units:['Nájezdník','Upravený kluzák','Pirátská loď'] },
     { id:'asgard',     name:'Asgardi',                home:'Orilla',    mining:1.0,  army:1.1,  research:1.35, diplomacy:1.1, morale:5,  aggression:0.25, units:['Asgardský dron','Asgardský stíhač','Třída O’Neill'] },
@@ -122,11 +122,11 @@
       desc:'+15 % produkce a −10 % ceny kolonizace', effect:'Produkce +15 %, kolonizace −10 %' },
 
     { id:'sensors', branch:'exploration', name:'Senzory', maxLevel:5, prereq:[], costN:180, costT:120, timeSec:150,
-      desc:'Průzkum obrany levnější, od úrovně 2 vidíš obranu a výzkum AI', effect:'Cena průzkumu −20 % / úroveň' },
+      desc:'Průzkum obrany levnější, od úrovně 2 radar odhalí sílu cizích flotil a obranu AI', effect:'Cena průzkumu −20 % / úroveň, radar od úrovně 2' },
     { id:'hyperdrive', branch:'exploration', name:'Hyperpohon I', maxLevel:10, prereq:[['sensors',1]], costN:250, costT:200, timeSec:240,
-      desc:'−5 % ceny kolonizace za úroveň', effect:'Cena kolonizace −5 % / úroveň' },
+      desc:'−5 % ceny kolonizace a rychlejší let flotil za úroveň', effect:'Cena kolonizace −5 %, rychlost letu +4 % / úroveň' },
     { id:'hyperdrive2', branch:'exploration', name:'Hyperpohon II', maxLevel:5, prereq:[['hyperdrive',2]], costN:600, costT:450, timeSec:420,
-      desc:'−4 % ceny kolonizace a průzkum zdarma', effect:'Cena kolonizace −4 % / úroveň, průzkum zdarma' },
+      desc:'−4 % ceny kolonizace, rychlejší let a průzkum zdarma', effect:'Cena kolonizace −4 %, rychlost letu +6 % / úroveň, průzkum zdarma' },
     { id:'colonizationModules', branch:'exploration', name:'Kolonizační moduly', maxLevel:5, prereq:[['hyperdrive2',1]], costN:550, costT:400, timeSec:360,
       desc:'−5 % ceny kolonizace za úroveň', effect:'Cena kolonizace −5 % / úroveň' },
     { id:'intergalacticBridge', branch:'exploration', name:'Mezigalaktický most', maxLevel:1, prereq:[['colonizationModules',1]], costN:1100, costT:800, costF:5, timeSec:720,
@@ -176,28 +176,28 @@
 
   /* Planety: 3 galaxie, sektory, typ + bonus. owner = rasa AI, která ji drží na startu. */
   const PLANETS = [
-    { id:'home',        galaxy:'Mléčná dráha', sector:'Sol',     name:'Domovský svět', type:'mateřská planeta', bonus:{}, desc:'Srdce tvého impéria.', defense:120, population:48, owner:null },
-    { id:'abydos',      galaxy:'Mléčná dráha', sector:'Kolos',   name:'Abydos',   type:'pouštní',   bonus:{mining:1.2}, desc:'Pouštní svět se starověkými ruinami.', defense:90, population:18, owner:null },
-    { id:'chulak',      galaxy:'Mléčná dráha', sector:'Kolos',   name:'Chulak',   type:'vojenská',  bonus:{army:1.15}, desc:'Bývalá goa’uldská pevnost.', defense:350, population:40, owner:'goauld' },
-    { id:'dakara',      galaxy:'Mléčná dráha', sector:'Kolos',   name:'Dakara',   type:'posvátná',  bonus:{morale:5}, desc:'Posvátné město Jaffů.', defense:220, population:30, owner:'jaffa' },
-    { id:'tollana',     galaxy:'Mléčná dráha', sector:'Sol',     name:'Tollana',  type:'výzkumná',  bonus:{research:1.25}, desc:'Svět pokročilých Tollánů.', defense:200, population:32, owner:'tollan' },
-    { id:'celestis',    galaxy:'Mléčná dráha', sector:'Okraj',   name:'Celestis', type:'posvátná',  bonus:{morale:5}, desc:'Město bohů Ori.', defense:420, population:45, owner:'ori' },
-    { id:'p3x797',      galaxy:'Mléčná dráha', sector:'Sol',     name:'P3X-797',  type:'lesní',     bonus:{population:1.2}, desc:'Lesnatý svět s bohatou faunou.', defense:60, population:12, owner:null },
-    { id:'langara',     galaxy:'Mléčná dráha', sector:'Okraj',   name:'Langara',  type:'těžební',   bonus:{mining:1.3}, desc:'Ložiska naquadrie.', defense:110, population:22, owner:null },
-    { id:'atlantis',    galaxy:'Pegasus', sector:'Lantea',       name:'Atlantis', type:'oceánská',  bonus:{research:1.3}, desc:'Starověké město na oceánské planetě.', defense:260, population:25, owner:'ancient' },
-    { id:'sateda',      galaxy:'Pegasus', sector:'Lantea',       name:'Sateda',   type:'vojenská',  bonus:{army:1.1}, desc:'Ruiny civilizace válečníků.', defense:280, population:20, owner:'wraith' },
+    { id:'home', x:18, y:18,        galaxy:'Mléčná dráha', sector:'Sol',     name:'Domovský svět', type:'mateřská planeta', bonus:{}, desc:'Srdce tvého impéria.', defense:120, population:48, owner:null },
+    { id:'abydos', x:24, y:42,      galaxy:'Mléčná dráha', sector:'Kolos',   name:'Abydos',   type:'pouštní',   bonus:{mining:1.2}, desc:'Pouštní svět se starověkými ruinami.', defense:90, population:18, owner:null },
+    { id:'chulak', x:47, y:38,      galaxy:'Mléčná dráha', sector:'Kolos',   name:'Chulak',   type:'vojenská',  bonus:{army:1.15}, desc:'Bývalá goa’uldská pevnost.', defense:350, population:40, owner:'goauld' },
+    { id:'dakara', x:70, y:44,      galaxy:'Mléčná dráha', sector:'Kolos',   name:'Dakara',   type:'posvátná',  bonus:{morale:5}, desc:'Posvátné město Jaffů.', defense:220, population:30, owner:'jaffa' },
+    { id:'tollana', x:40, y:12,     galaxy:'Mléčná dráha', sector:'Sol',     name:'Tollana',  type:'výzkumná',  bonus:{research:1.25}, desc:'Svět pokročilých Tollánů.', defense:200, population:32, owner:'tollan' },
+    { id:'celestis', x:34, y:57,    galaxy:'Mléčná dráha', sector:'Okraj',   name:'Celestis', type:'posvátná',  bonus:{morale:5}, desc:'Město bohů Ori.', defense:420, population:45, owner:'ori' },
+    { id:'p3x797', x:62, y:20,      galaxy:'Mléčná dráha', sector:'Sol',     name:'P3X-797',  type:'lesní',     bonus:{population:1.2}, desc:'Lesnatý svět s bohatou faunou.', defense:60, population:12, owner:null },
+    { id:'langara', x:90, y:34,     galaxy:'Mléčná dráha', sector:'Okraj',   name:'Langara',  type:'těžební',   bonus:{mining:1.3}, desc:'Ložiska naquadrie.', defense:110, population:22, owner:null },
+    { id:'atlantis', x:20, y:20,    galaxy:'Pegasus', sector:'Lantea',       name:'Atlantis', type:'oceánská',  bonus:{research:1.3}, desc:'Starověké město na oceánské planetě.', defense:260, population:25, owner:'ancient' },
+    { id:'sateda', x:43, y:14,      galaxy:'Pegasus', sector:'Lantea',       name:'Sateda',   type:'vojenská',  bonus:{army:1.1}, desc:'Ruiny civilizace válečníků.', defense:280, population:20, owner:'wraith' },
     { id:'genii',       galaxy:'Pegasus', sector:'Genii',        name:'Genii Prime', type:'zemědělská', bonus:{population:1.25}, desc:'Skrytá civilizace pod povrchem.', defense:190, population:38, owner:'genii' },
-    { id:'athos',       galaxy:'Pegasus', sector:'Lantea',       name:'Athos',    type:'lesní',     bonus:{population:1.15}, desc:'Domov Athosiánů.', defense:50, population:10, owner:null },
-    { id:'manaria',     galaxy:'Pegasus', sector:'Genii',        name:'Manaria',  type:'těžební',   bonus:{mining:1.2}, desc:'Obchodní svět Pegasu.', defense:80, population:16, owner:null },
-    { id:'hoff',        galaxy:'Pegasus', sector:'Lantea',       name:'Hoff',     type:'výzkumná',  bonus:{research:1.15}, desc:'Svět hledající lék proti Wraithům.', defense:70, population:15, owner:null },
-    { id:'orilla',      galaxy:'Ida', sector:'Asgard',           name:'Orilla',   type:'těžební',   bonus:{mining:1.2}, desc:'Odlehlý svět s ložisky Trinia.', defense:210, population:18, owner:'asgard' },
-    { id:'halla',       galaxy:'Ida', sector:'Asgard',           name:'Halla',    type:'průmyslová', bonus:{mining:1.15}, desc:'Svět ovládaný Replikátory.', defense:380, population:8, owner:'replicator' },
-    { id:'othala',      galaxy:'Ida', sector:'Asgard',           name:'Othala',   type:'výzkumná',  bonus:{research:1.2}, desc:'Bývalý domov Asgardů.', defense:150, population:14, owner:null },
-    { id:'ida-prime',   galaxy:'Ida', sector:'Hlubina',          name:'Ida Prime', type:'oceánská', bonus:{population:1.1}, desc:'Klidný oceánský svět.', defense:55, population:11, owner:null },
-    { id:'kheb',        galaxy:'Mléčná dráha', sector:'Okraj',   name:'Kheb',     type:'lesní',     bonus:{morale:5}, desc:'Tajemný svět mnichů.', defense:65, population:9, owner:null },
-    { id:'edora',       galaxy:'Mléčná dráha', sector:'Sol',     name:'Edora',    type:'zemědělská', bonus:{population:1.2}, desc:'Úrodná zemědělská planeta.', defense:45, population:14, owner:null },
-    { id:'m7g677',      galaxy:'Pegasus', sector:'Genii',        name:'M7G-677',  type:'výzkumná',  bonus:{research:1.1}, desc:'Svět s antickým štítem.', defense:95, population:13, owner:null },
-    { id:'taris',       galaxy:'Ida', sector:'Hlubina',          name:'Taris',    type:'pouštní',   bonus:{mining:1.25}, desc:'Pouštní svět bohatý na rudy.', defense:75, population:10, owner:null }
+    { id:'athos', x:66, y:22,       galaxy:'Pegasus', sector:'Lantea',       name:'Athos',    type:'lesní',     bonus:{population:1.15}, desc:'Domov Athosiánů.', defense:50, population:10, owner:null },
+    { id:'manaria', x:55, y:41,     galaxy:'Pegasus', sector:'Genii',        name:'Manaria',  type:'těžební',   bonus:{mining:1.2}, desc:'Obchodní svět Pegasu.', defense:80, population:16, owner:null },
+    { id:'hoff', x:86, y:16,        galaxy:'Pegasus', sector:'Lantea',       name:'Hoff',     type:'výzkumná',  bonus:{research:1.15}, desc:'Svět hledající lék proti Wraithům.', defense:70, population:15, owner:null },
+    { id:'orilla', x:22, y:20,      galaxy:'Ida', sector:'Asgard',           name:'Orilla',   type:'těžební',   bonus:{mining:1.2}, desc:'Odlehlý svět s ložisky Trinia.', defense:210, population:18, owner:'asgard' },
+    { id:'halla', x:49, y:16,       galaxy:'Ida', sector:'Asgard',           name:'Halla',    type:'průmyslová', bonus:{mining:1.15}, desc:'Svět ovládaný Replikátory.', defense:380, population:8, owner:'replicator' },
+    { id:'othala', x:75, y:22,      galaxy:'Ida', sector:'Asgard',           name:'Othala',   type:'výzkumná',  bonus:{research:1.2}, desc:'Bývalý domov Asgardů.', defense:150, population:14, owner:null },
+    { id:'ida-prime', x:34, y:47,   galaxy:'Ida', sector:'Hlubina',          name:'Ida Prime', type:'oceánská', bonus:{population:1.1}, desc:'Klidný oceánský svět.', defense:55, population:11, owner:null },
+    { id:'kheb', x:64, y:57,        galaxy:'Mléčná dráha', sector:'Okraj',   name:'Kheb',     type:'lesní',     bonus:{morale:5}, desc:'Tajemný svět mnichů.', defense:65, population:9, owner:null },
+    { id:'edora', x:84, y:14,       galaxy:'Mléčná dráha', sector:'Sol',     name:'Edora',    type:'zemědělská', bonus:{population:1.2}, desc:'Úrodná zemědělská planeta.', defense:45, population:14, owner:null },
+    { id:'m7g677', x:79, y:47,      galaxy:'Pegasus', sector:'Genii',        name:'M7G-677',  type:'výzkumná',  bonus:{research:1.1}, desc:'Svět s antickým štítem.', defense:95, population:13, owner:null },
+    { id:'taris', x:65, y:45,       galaxy:'Ida', sector:'Hlubina',          name:'Taris',    type:'pouštní',   bonus:{mining:1.25}, desc:'Pouštní svět bohatý na rudy.', defense:75, population:10, owner:null }
   ];
 
   const DEFAULT_CONFIG = {
@@ -205,9 +205,12 @@
     startingResources: { naquadah: 1200, trinium: 650, energy: 60 },
     colonizeBase: { naquadah: 500, trinium: 250 },
     anomalies: [
-      { id:1, name:'Starověká pevnost', desc:'Opuštěná základna plná technologií.', rewardType:'techFragments', rewardValue:5 },
-      { id:2, name:'Naleziště krystalů', desc:'Zóna bohatá na volný naquadah.', rewardType:'naquadah', rewardValue:500 },
-      { id:3, name:'Anomální zóna', desc:'Nestabilní prostor prověří posádku.', rewardType:'trinium', rewardValue:150 }
+      { name:'Starověká pevnost', desc:'Opuštěná základna plná technologií.', risk:'medium', lootHint:'fragmenty a výzkum' },
+      { name:'Naleziště krystalů', desc:'Zóna bohatá na volný naquadah.', risk:'low', lootHint:'suroviny' },
+      { name:'Anomální zóna', desc:'Nestabilní prostor prověří posádku.', risk:'high', lootHint:'velká kořist, velké riziko' },
+      { name:'Vrak starověké lodě', desc:'Trosky s funkčními systémy.', risk:'medium', lootHint:'lodě a fragmenty' },
+      { name:'Neznámý signál', desc:'Opakující se vysílání z prázdna.', risk:'low', lootHint:'suroviny nebo výzkum' },
+      { name:'Pirátské doupě', desc:'Úkryt nájezdníků plný lupu.', risk:'high', lootHint:'velká kořist po boji' }
     ]
   };
 
@@ -227,11 +230,12 @@
 
   function freshPlanets() {
     return PLANETS.map(p => ({
-      id:p.id, galaxy:p.galaxy, sector:p.sector, name:p.name, type:p.type, bonus:clone(p.bonus),
+      id:p.id, x:p.x, y:p.y, galaxy:p.galaxy, sector:p.sector, name:p.name, type:p.type, bonus:clone(p.bonus),
       desc:p.desc, defensePower:p.defense, population:p.population,
       status: p.id === 'home' ? 'home' : (p.owner ? 'ai' : 'neutral'),
       ownerRaceId: p.owner || null, scouted:false,
-      buildings: defaultBuildings(p.id === 'home'), buildQueue:[], buildsToday:0, buildDay:''
+      buildings: defaultBuildings(p.id === 'home'), buildQueue:[], buildsToday:0, buildDay:'',
+      garrison:{ infantry:0, universal:0, ship:0, capital:0 }
     }));
   }
 
@@ -239,7 +243,7 @@
     const cfg = config && typeof config === 'object' ? config : DEFAULT_CONFIG;
     const start = cfg.startingResources || DEFAULT_CONFIG.startingResources;
     const now = nowMs || Date.now();
-    return {
+    const state = {
       version: VERSION, raceId:null, needsRaceChoice:true,
       resources:{ naquadah:num(start.naquadah,1200), trinium:num(start.trinium,650), energy:num(start.energy,60) },
       morale:70, techFragments:0,
@@ -252,10 +256,13 @@
         { id:3, name:'Obranný štít', units:{ infantry:0, universal:0, ship:0, capital:0 } }
       ],
       unitQueue:[], aiFactions:[], messages:[], pendingAttacks:[], battleLogs:[], heroes:[],
+      missions:[], aiMissions:[], missionHistory:[], missionSeq:1, anomalySeq:1, scienceBankSec:0,
       market:{ priceTrinium:142, history:[{ naquadah:70, trinium:142 }] },
-      anomalies:clone(cfg.anomalies || DEFAULT_CONFIG.anomalies),
+      anomalies:[],
       ageSec:0, aiTimerSec:0, lastTickAt:now, createdAt:now, messageSeq:1
     };
+    ensureAnomalies(state);
+    return state;
   }
 
   function initialRelation(raceDef) { return clamp(Math.round(30 - raceDef.aggression * 70), -100, 100); }
@@ -420,7 +427,9 @@
       loot: 1 + (special === 'wraith' ? 0.50 : 0) + (special === 'outcasts' ? 0.35 : 0),
       moraleBonus: (special === 'goauld' ? 10 : 0) + (special === 'ori' ? 15 : 0) + (special === 'jaffa' ? 10 : 0),
       diplomacyBonus: (special === 'tokra' ? 25 : 0) + (special === 'nox' ? 15 : 0),
-      science: L('ancientDatabase') * 0.10
+      science: L('ancientDatabase') * 0.10,
+      travelSpeed: L('hyperdrive') * 0.04 + L('hyperdrive2') * 0.06 + (hasTech(state,'intergalacticBridge') ? 0.10 : 0),
+      radar: L('sensors') >= 2
     };
   }
   function labLevels(state) {
@@ -493,7 +502,12 @@
     state.resources.naquadah -= cost.naquadah;
     state.resources.trinium -= cost.trinium;
     state.techFragments -= cost.fragments;
-    const item = { techId:id, remainingSec:cost.timeSec, totalSec:cost.timeSec,
+    let researchTime = cost.timeSec;
+    if (state.scienceBankSec > 0) {
+      const usedBank = Math.min(state.scienceBankSec, Math.max(0, researchTime - 20));
+      researchTime -= usedBank; state.scienceBankSec -= usedBank;
+    }
+    const item = { techId:id, remainingSec:researchTime, totalSec:researchTime,
                    paid:{ naquadah:cost.naquadah, trinium:cost.trinium, fragments:cost.fragments } };
     state.researchQueue.push(item);
     return { ok:true, cost, active: state.researchQueue.length === 1, queueLength: state.researchQueue.length };
@@ -577,6 +591,8 @@
   function totalUnits(state, key) {
     let n = state.reserveUnits[key] || 0;
     state.fleets.forEach(f => { n += f.units[key] || 0; });
+    (state.missions || []).forEach(m => { n += (m.units && m.units[key]) || 0; });
+    state.planets.forEach(pl => { n += (pl.garrison && pl.garrison[key]) || 0; });
     state.unitQueue.forEach(q => { if (q.unit === key) n += q.amount; });
     return n;
   }
@@ -597,11 +613,12 @@
   function defensePower(state, planet) {
     const fleetDef = state.fleets.reduce((s,f) => s + unitsPower(state, f.units, false), 0);
     const reserveDef = unitsPower(state, state.reserveUnits, false);
+    const garrisonDef = planet && planet.garrison ? unitsPower(state, planet.garrison, false) : 0;
     const base = planet ? planet.defensePower : 0;
     const heroDef = 1 + heroBonuses(state, { planetId: planet ? planet.id : null }).defense;
     const fx = techEffects(state);
     const techDef = 1 + fx.planetDefense + (planet && planet.status === 'home' ? fx.homeDefense : 0);
-    return Math.floor((base + fleetDef + reserveDef) * (0.8 + state.morale / 250) * heroDef * techDef);
+    return Math.floor((base + fleetDef + reserveDef + garrisonDef) * (0.8 + state.morale / 250) * heroDef * techDef);
   }
   function hegemony(state) {
     const out = {};
@@ -672,6 +689,100 @@
     return { ok:true };
   }
 
+  /* ---------- Mise a expedice v24 ---------- */
+  const RACE_SPEED = { travelers:1.25, asgard:1.15, ancient:1.15, replicator:1.1,
+    wraith:1.05, tokra:1.05, nox:0.9, goauld:0.95 };
+  const MISSION_TYPES = { attack:'Útok', scout:'Průzkum', colonize:'Kolonizace',
+    expedition:'Expedice', reinforce:'Posila' };
+  const ANOMALY_TEMPLATES = DEFAULT_CONFIG.anomalies;
+  const RISK_LABEL = { low:'nízké', medium:'střední', high:'vysoké' };
+
+  function planetCoords(state, planetId) {
+    const p = state.planets.find(pl => pl.id === planetId);
+    if (!p) return null;
+    return { x:num(p.x, 50), y:num(p.y, 34), galaxy:p.galaxy, name:p.name, planetId:p.id };
+  }
+  function distanceBetween(a, b) {
+    if (!a || !b) return 0;
+    const dx = num(a.x, 50) - num(b.x, 50), dy = num(a.y, 34) - num(b.y, 34);
+    let dist = Math.sqrt(dx * dx + dy * dy);
+    if (a.galaxy && b.galaxy && a.galaxy !== b.galaxy) dist += 130;
+    return Math.round(dist * 10) / 10;
+  }
+  function heroSpeedBonus(state, opts) {
+    opts = opts || {};
+    let bonus = 0;
+    (state.heroes || []).forEach(h => {
+      if (!h.assignment || h.assignment.type === 'none') return;
+      const relevant = h.role === 'commander' || h.role === 'explorer';
+      if (!relevant) return;
+      const applies = h.assignment.type === 'empire'
+        || (h.assignment.type === 'fleet' && opts.fleetId && Number(h.assignment.targetId) === Number(opts.fleetId))
+        || (opts.heroId && h.id === opts.heroId);
+      if (applies) bonus += 0.05 + (clamp(h.level, 1, 10) - 1) * 0.015;
+    });
+    return clamp(bonus, 0, 0.35);
+  }
+  /* Čas letu a palivo mezi dvěma body (planeta/anomálie). opts: units, fleetId, heroId, raceId. */
+  function travelQuote(state, from, to, opts) {
+    opts = opts || {};
+    const dist = distanceBetween(from, to);
+    const raceDef = raceById(opts.raceId) || race(state);
+    const isPlayer = !opts.raceId || opts.raceId === state.raceId;
+    const speed = (RACE_SPEED[raceDef.id] || 1)
+      * (1 + (isPlayer ? techEffects(state).travelSpeed + heroSpeedBonus(state, opts) : 0));
+    const travelSec = clamp(Math.round((90 + dist * 4.2) / speed), 60, 1800);
+    const unitCount = opts.units ? UNIT_KEYS.reduce((s, k) => s + (opts.units[k] || 0), 0) : 0;
+    const fuel = Math.ceil(15 + dist * 1.4 + unitCount * 2);
+    return { distance:dist, travelSec, fuel, speed:Math.round(speed * 100) / 100,
+             crossGalaxy: !!(from && to && from.galaxy !== to.galaxy) };
+  }
+  function missionQuote(state, sourceId, targetId, opts) {
+    return travelQuote(state, planetCoords(state, sourceId), planetCoords(state, targetId), opts);
+  }
+  function pushMissionHistory(state, entry) {
+    state.missionHistory = state.missionHistory || [];
+    state.missionHistory.unshift({ id: state.missionSeq ? state.missionSeq++ : state.missionHistory.length + 1,
+      time: Date.now(), type:entry.type || 'event', title:String(entry.title || '').slice(0, 90),
+      text:String(entry.text || '').slice(0, 320), planetId:entry.planetId || null,
+      losses:entry.losses || null, loot:entry.loot || null, won:entry.won });
+    state.missionHistory = state.missionHistory.slice(0, 50);
+  }
+  function emptyUnits() { return { infantry:0, universal:0, ship:0, capital:0 }; }
+  function unitsCount(units) { return UNIT_KEYS.reduce((s, k) => s + ((units && units[k]) || 0), 0); }
+  function addUnits(target, units) { UNIT_KEYS.forEach(k => { target[k] = (target[k] || 0) + ((units && units[k]) || 0); }); }
+  function newMission(state, fields) {
+    const mission = Object.assign({ id: state.missionSeq++, phase:'outbound', recalled:false,
+      units:emptyUnits(), settlers:0, heroId:null, fleetId:null, strategyId:null,
+      anomalyId:null, anomalyName:null, risk:null }, fields);
+    mission.totalSec = mission.travelSec;
+    mission.remainingSec = mission.travelSec;
+    state.missions.push(mission);
+    return mission;
+  }
+  function checkMissionCapacity(state) {
+    return (state.missions || []).length < 6;
+  }
+
+  function spawnAnomaly(state, rng) {
+    rng = typeof rng === 'function' ? rng : Math.random;
+    const template = ANOMALY_TEMPLATES[Math.floor(rng() * ANOMALY_TEMPLATES.length) % ANOMALY_TEMPLATES.length];
+    const anchor = PLANETS[Math.floor(rng() * PLANETS.length) % PLANETS.length];
+    const anomaly = { id: state.anomalySeq++, name:template.name, desc:template.desc,
+      risk:template.risk, lootHint:template.lootHint, galaxy:anchor.galaxy,
+      x: clamp(Math.round(anchor.x + (rng() - 0.5) * 16), 6, 94),
+      y: clamp(Math.round(anchor.y + (rng() - 0.5) * 14), 8, 60),
+      nearPlanetId:anchor.id, expiresInSec: Math.round(1800 + rng() * 3600) };
+    state.anomalies.push(anomaly);
+    return anomaly;
+  }
+  function ensureAnomalies(state, rng) {
+    state.anomalies = Array.isArray(state.anomalies) ? state.anomalies : [];
+    state.anomalySeq = Math.max(1, Math.floor(num(state.anomalySeq, 1)));
+    let guard = 0;
+    while (state.anomalies.length < 3 && guard++ < 10) spawnAnomaly(state, rng);
+  }
+
   function colonizeCost(state, planet, source) {
     const colonies = playerPlanets(state).length - 1;
     const fx = techEffects(state);
@@ -682,6 +793,7 @@
     if (crossGalaxy) scale *= hasTech(state, 'intergalacticBridge') ? 0.8 : 1.5;
     return { naquadah: Math.ceil(500 * scale), trinium: Math.ceil(250 * scale), crossGalaxy: !!crossGalaxy };
   }
+  /* v24: kolonizace je mise – osadníci letí, planeta je tvoje až po příletu. */
   function colonizePlanet(state, planetId, sourceId, settlers) {
     const planet = state.planets.find(p => p.id === planetId);
     const source = state.planets.find(p => p.id === sourceId) || playerPlanets(state)[0];
@@ -691,38 +803,63 @@
     if (!source || (source.status !== 'home' && source.status !== 'owned')) return { ok:false, reason:'Vyber zdrojovou planetu.' };
     if (settlers < 5 || settlers > 30) return { ok:false, reason:'Osadníků musí být 5–30 tisíc.' };
     if (source.population - settlers < 10) return { ok:false, reason:'Na zdrojové planetě musí zůstat aspoň 10 tis. obyvatel.' };
+    if ((state.missions || []).some(m => m.type === 'colonize' && m.targetId === planetId && m.phase === 'outbound'))
+      return { ok:false, reason:'Kolonizační loď už k této planetě letí.' };
+    if (!checkMissionCapacity(state)) return { ok:false, reason:'Máš příliš mnoho aktivních misí (max 6).' };
     const cost = colonizeCost(state, planet, source);
-    if (state.resources.naquadah < cost.naquadah || state.resources.trinium < cost.trinium)
-      return { ok:false, reason:'Kolonizace vyžaduje ' + cost.naquadah + ' Naquadahu a ' + cost.trinium + ' Trinia.' };
-    state.resources.naquadah -= cost.naquadah; state.resources.trinium -= cost.trinium;
+    const quote = missionQuote(state, source.id, planet.id, {});
+    if (state.resources.naquadah < cost.naquadah + quote.fuel || state.resources.trinium < cost.trinium)
+      return { ok:false, reason:'Kolonizace vyžaduje ' + cost.naquadah + ' Naquadahu + ' + quote.fuel + ' paliva a ' + cost.trinium + ' Trinia.' };
+    state.resources.naquadah -= cost.naquadah + quote.fuel;
+    state.resources.trinium -= cost.trinium;
     source.population -= settlers;
-    planet.status = 'owned'; planet.ownerRaceId = state.raceId; planet.population = settlers;
-    planet.buildings = defaultBuildings(false); planet.buildQueue = []; planet.scouted = true;
-    planet.defensePower = 60;
-    gainHeroXp(state, ['explorer','governor'], 30);
-    return { ok:true, cost };
+    const mission = newMission(state, { type:'colonize', sourceId:source.id, targetId:planet.id,
+      settlers, travelSec:quote.travelSec, fuel:quote.fuel, cost });
+    return { ok:true, mission, cost, travelSec:quote.travelSec, fuel:quote.fuel };
   }
 
-  function scoutPlanet(state, planetId) {
-    const planet = state.planets.find(p => p.id === planetId);
-    if (!planet) return { ok:false, reason:'Planeta nebyla nalezena.' };
-    if (planet.scouted) return { ok:true, defensePower: planet.defensePower };
+  function scoutCost(state) {
     const fx = techEffects(state);
-    const cost = fx.scoutFree ? 0
+    return fx.scoutFree ? 0
       : Math.max(1, Math.round(10 * fx.scoutFactor * (1 - heroBonuses(state).colonize)));
+  }
+  /* v24: průzkumná sonda letí, obrana se odhalí až po příletu. */
+  function scoutPlanet(state, planetId, sourceId) {
+    const planet = state.planets.find(p => p.id === planetId);
+    const source = state.planets.find(p => p.id === sourceId && (p.status === 'home' || p.status === 'owned'))
+      || playerPlanets(state)[0];
+    if (!planet) return { ok:false, reason:'Planeta nebyla nalezena.' };
+    if (!source) return { ok:false, reason:'Nemáš žádnou planetu.' };
+    if (planet.scouted) return { ok:true, alreadyScouted:true, defensePower: planet.defensePower };
+    if ((state.missions || []).some(m => m.type === 'scout' && m.targetId === planetId && m.phase === 'outbound'))
+      return { ok:false, reason:'Průzkumná sonda už k této planetě letí.' };
+    if (!checkMissionCapacity(state)) return { ok:false, reason:'Máš příliš mnoho aktivních misí (max 6).' };
+    const cost = scoutCost(state);
+    const quote = missionQuote(state, source.id, planet.id, {});
     if (state.resources.energy < cost) return { ok:false, reason:'Průzkum vyžaduje ' + cost + ' energie.' };
-    state.resources.energy -= cost; planet.scouted = true;
-    return { ok:true, defensePower: planet.defensePower };
+    if (state.resources.naquadah < quote.fuel) return { ok:false, reason:'Palivo na průzkum: ' + quote.fuel + ' Naquadahu.' };
+    state.resources.energy -= cost;
+    state.resources.naquadah -= quote.fuel;
+    const mission = newMission(state, { type:'scout', sourceId:source.id, targetId:planet.id,
+      travelSec:quote.travelSec, fuel:quote.fuel });
+    return { ok:true, mission, travelSec:quote.travelSec, fuel:quote.fuel, energyCost:cost };
   }
 
-  function attackPlanet(state, planetId, fleetId, strategyId, rng) {
-    rng = typeof rng === 'function' ? rng : Math.random;
+  /* v24: útok je mise – flotila odletí z obrany, boj proběhne po příletu. */
+  function attackPlanet(state, planetId, fleetId, strategyId, sourceId) {
     const planet = state.planets.find(p => p.id === planetId);
     const fleet = state.fleets.find(f => f.id === Number(fleetId));
     const strategy = STRATEGIES.find(s => s.id === strategyId) || STRATEGIES[1];
+    const source = state.planets.find(p => p.id === sourceId && (p.status === 'home' || p.status === 'owned'))
+      || playerPlanets(state)[0];
     if (!planet) return { ok:false, reason:'Planeta nebyla nalezena.' };
     if (planet.status !== 'ai') return { ok:false, reason:'Zaútočit lze jen na planetu AI rasy.' };
     if (!fleet || fleetPower(state, fleet) <= 0) return { ok:false, reason:'Flotila nemá žádné jednotky.' };
+    if (!source) return { ok:false, reason:'Nemáš žádnou planetu.' };
+    if (!checkMissionCapacity(state)) return { ok:false, reason:'Máš příliš mnoho aktivních misí (max 6).' };
+    const quote = missionQuote(state, source.id, planet.id, { units:fleet.units, fleetId:fleet.id });
+    if (state.resources.naquadah < quote.fuel)
+      return { ok:false, reason:'Palivo na útok: ' + quote.fuel + ' Naquadahu.' };
     const ownerFaction = state.aiFactions.find(f => f.raceId === planet.ownerRaceId);
     let brokePact = false;
     if (ownerFaction && ['nonaggression','trade','alliance'].includes(ownerFaction.status)) {
@@ -731,29 +868,149 @@
       ownerFaction.relation = clamp(ownerFaction.relation - 50, -100, 100);
       state.aiFactions.forEach(f => { if (f !== ownerFaction) f.relation = clamp(f.relation - 10, -100, 100); });
       pushMessage(state, planet.ownerRaceId, 'Porušení paktu',
-        'Zaútočil jsi na rasu v paktu. Vztahy se všemi rasami se zhoršily a jste ve válce.', 'warning');
+        'Vyslali jsi flotilu na rasu v paktu. Vztahy se všemi rasami se zhoršily a jste ve válce.', 'warning');
     }
-    const attack = Math.floor(fleetPower(state, fleet) * strategy.attack * (0.9 + rng() * 0.2));
+    state.resources.naquadah -= quote.fuel;
+    const units = clone(fleet.units);
+    fleet.units = emptyUnits();
+    const mission = newMission(state, { type:'attack', sourceId:source.id, targetId:planet.id,
+      fleetId:fleet.id, strategyId:strategy.id, units, travelSec:quote.travelSec, fuel:quote.fuel });
+    return { ok:true, mission, travelSec:quote.travelSec, fuel:quote.fuel, brokePact, strategy:strategy.name };
+  }
+
+  /* Posila: přesun celé flotily na vlastní planetu, po příletu hlídá jako posádka. */
+  function launchReinforce(state, fleetId, targetId, sourceId) {
+    const fleet = state.fleets.find(f => f.id === Number(fleetId));
+    const target = state.planets.find(p => p.id === targetId);
+    const source = state.planets.find(p => p.id === sourceId && (p.status === 'home' || p.status === 'owned'))
+      || playerPlanets(state)[0];
+    if (!fleet || unitsCount(fleet.units) <= 0) return { ok:false, reason:'Flotila nemá žádné jednotky.' };
+    if (!target || (target.status !== 'home' && target.status !== 'owned'))
+      return { ok:false, reason:'Posilu lze poslat jen na tvou planetu.' };
+    if (!source) return { ok:false, reason:'Nemáš žádnou planetu.' };
+    if (source.id === target.id) return { ok:false, reason:'Vyber jinou cílovou planetu než zdrojovou.' };
+    if (!checkMissionCapacity(state)) return { ok:false, reason:'Máš příliš mnoho aktivních misí (max 6).' };
+    const quote = missionQuote(state, source.id, target.id, { units:fleet.units, fleetId:fleet.id });
+    if (state.resources.naquadah < quote.fuel)
+      return { ok:false, reason:'Palivo na posilu: ' + quote.fuel + ' Naquadahu.' };
+    state.resources.naquadah -= quote.fuel;
+    const units = clone(fleet.units);
+    fleet.units = emptyUnits();
+    const mission = newMission(state, { type:'reinforce', sourceId:source.id, targetId:target.id,
+      fleetId:fleet.id, units, travelSec:quote.travelSec, fuel:quote.fuel });
+    return { ok:true, mission, travelSec:quote.travelSec, fuel:quote.fuel };
+  }
+
+  function expeditionShipsAvailable(state) {
+    let n = 0;
+    ['universal','ship','capital'].forEach(k => { n += state.reserveUnits[k] || 0; });
+    state.fleets.forEach(f => ['universal','ship','capital'].forEach(k => { n += f.units[k] || 0; }));
+    return n;
+  }
+  /* Expedice k anomálii: lodě se berou z rezervy a flotil, po návratu jdou do rezervy. */
+  function launchExpedition(state, anomalyId, shipCount, heroId, sourceId) {
+    const anomaly = (state.anomalies || []).find(a => a.id === Number(anomalyId));
+    const source = state.planets.find(p => p.id === sourceId && (p.status === 'home' || p.status === 'owned'))
+      || playerPlanets(state)[0];
+    shipCount = Math.floor(num(shipCount, 1));
+    if (!anomaly) return { ok:false, reason:'Anomálie už zmizela.' };
+    if (!source) return { ok:false, reason:'Nemáš žádnou planetu.' };
+    if (shipCount < 1 || shipCount > 20) return { ok:false, reason:'Počet lodí musí být 1–20.' };
+    if (expeditionShipsAvailable(state) < shipCount)
+      return { ok:false, reason:'Nemáš tolik lodí (univerzál/loď/vlajková). K dispozici: ' + expeditionShipsAvailable(state) + '.' };
+    const hero = heroId ? (state.heroes || []).find(h => h.id === heroId) : null;
+    if (heroId && !hero) return { ok:false, reason:'Hrdina nebyl nalezen.' };
+    if (!checkMissionCapacity(state)) return { ok:false, reason:'Máš příliš mnoho aktivních misí (max 6).' };
+    /* Složení: přednostně lodě, pak univerzály, nakonec vlajkové. */
+    const units = emptyUnits();
+    let need = shipCount;
+    const pools = [state.reserveUnits].concat(state.fleets.map(f => f.units));
+    ['ship','universal','capital'].forEach(k => {
+      pools.forEach(pool => {
+        const take = Math.min(need, pool[k] || 0);
+        if (take > 0) { pool[k] -= take; units[k] += take; need -= take; }
+      });
+    });
+    const quote = travelQuote(state, planetCoords(state, source.id),
+      { x:anomaly.x, y:anomaly.y, galaxy:anomaly.galaxy }, { units, heroId:hero ? hero.id : null });
+    if (state.resources.naquadah < quote.fuel) {
+      addUnits(state.reserveUnits, units);
+      return { ok:false, reason:'Palivo na expedici: ' + quote.fuel + ' Naquadahu.' };
+    }
+    state.resources.naquadah -= quote.fuel;
+    state.anomalies = state.anomalies.filter(a => a.id !== anomaly.id);
+    const mission = newMission(state, { type:'expedition', sourceId:source.id, targetId:null,
+      anomalyId:anomaly.id, anomalyName:anomaly.name, risk:anomaly.risk,
+      targetX:anomaly.x, targetY:anomaly.y, targetGalaxy:anomaly.galaxy,
+      heroId:hero ? hero.id : null, units, travelSec:quote.travelSec, fuel:quote.fuel });
+    return { ok:true, mission, travelSec:quote.travelSec, fuel:quote.fuel };
+  }
+
+  function recallMission(state, missionId) {
+    const mission = (state.missions || []).find(m => m.id === Number(missionId));
+    if (!mission) return { ok:false, reason:'Mise nebyla nalezena.' };
+    if (mission.phase !== 'outbound') return { ok:false, reason:'Flotila už je na cestě zpět, odvolat ji nelze.' };
+    const flown = Math.max(0, mission.totalSec - mission.remainingSec);
+    mission.phase = 'returning';
+    mission.recalled = true;
+    mission.remainingSec = Math.max(5, Math.round(flown));
+    mission.totalSec = mission.remainingSec;
+    return { ok:true, mission, returnSec:mission.remainingSec };
+  }
+
+  function missionTargetCoords(state, mission) {
+    if (mission.type === 'expedition')
+      return { x:num(mission.targetX, 50), y:num(mission.targetY, 34), galaxy:mission.targetGalaxy || '' };
+    return planetCoords(state, mission.targetId);
+  }
+  function missionProgress(mission) {
+    if (!mission || !mission.totalSec) return 0;
+    const flown = clamp(1 - mission.remainingSec / mission.totalSec, 0, 1);
+    return mission.phase === 'returning' ? 1 - flown : flown;
+  }
+  function radarPowerKnown(state) { return researchLevel(state, 'sensors') >= 2; }
+
+  function applyLosses(units, ratio, keepAtLeastOne) {
+    const losses = emptyUnits();
+    UNIT_KEYS.forEach(k => {
+      losses[k] = Math.min(units[k] || 0, Math.floor((units[k] || 0) * ratio));
+      units[k] = (units[k] || 0) - losses[k];
+    });
+    if (keepAtLeastOne && unitsCount(units) === 0 && unitsCount(losses) > 0) {
+      const key = UNIT_KEYS.find(k => losses[k] > 0);
+      losses[key]--; units[key]++;
+    }
+    return losses;
+  }
+
+  function resolveAttackArrival(state, mission, rng, events) {
+    const planet = state.planets.find(p => p.id === mission.targetId);
+    const strategy = STRATEGIES.find(s => s.id === mission.strategyId) || STRATEGIES[1];
+    if (!planet || planet.status !== 'ai') {
+      const text = 'Útok zrušen: planeta ' + (planet ? planet.name : '?') + ' už není v rukou AI. Flotila se vrací.';
+      pushMissionHistory(state, { type:'attack', title:'Útok zrušen', text, planetId:mission.targetId });
+      events.push(text);
+      return;
+    }
+    const heroAttack = 1 + heroBonuses(state, { fleetId:mission.fleetId }).attack;
+    const attack = Math.floor(unitsPower(state, mission.units, true) * heroAttack * strategy.attack * (0.9 + rng() * 0.2));
     const enemy = planet.defensePower;
     const won = attack >= enemy;
     const shieldFactor = techEffects(state).lossFactor;
     const ratio = won
       ? clamp(enemy / Math.max(1, attack) * 0.25, 0.02, 0.35) * strategy.losses * shieldFactor
       : clamp(0.3 + enemy / Math.max(1, attack) * 0.25, 0.3, 0.85) * strategy.losses * shieldFactor;
-    const losses = {};
-    UNIT_KEYS.forEach(k => {
-      losses[k] = Math.min(fleet.units[k], Math.floor(fleet.units[k] * ratio));
-      fleet.units[k] -= losses[k];
-    });
+    const losses = applyLosses(mission.units, ratio, false);
     let loot = null;
     if (won) {
-      loot = { naquadah: Math.round((200 + enemy) * strategy.loot * techEffects(state).loot), trinium: Math.round((100 + enemy / 2) * strategy.loot * techEffects(state).loot), fragments: 2 };
+      loot = { naquadah: Math.round((200 + enemy) * strategy.loot * techEffects(state).loot),
+               trinium: Math.round((100 + enemy / 2) * strategy.loot * techEffects(state).loot), fragments: 2 };
       state.resources.naquadah += loot.naquadah; state.resources.trinium += loot.trinium;
       state.techFragments += loot.fragments;
       const formerOwner = planet.ownerRaceId;
       planet.status = 'owned'; planet.ownerRaceId = state.raceId; planet.scouted = true;
       planet.buildings = defaultBuildings(false); planet.buildQueue = [];
-      planet.defensePower = 60;
+      planet.garrison = emptyUnits(); planet.defensePower = 60;
       const faction = state.aiFactions.find(f => f.raceId === formerOwner);
       if (faction) { faction.power = Math.max(50, faction.power - 120); faction.relation = clamp(faction.relation - 25, -100, 100); if (faction.status !== 'war') faction.status = 'war'; }
       state.morale = clamp(state.morale + 3, 10, 100);
@@ -762,8 +1019,222 @@
     }
     state.battleLogs.unshift({ time:new Date().toISOString(), target:planet.name, won, fleetPower:attack, enemyPower:enemy, losses, strategy:strategy.name });
     state.battleLogs = state.battleLogs.slice(0, 30);
-    gainHeroXp(state, ['commander'], won ? 30 : 12, { fleetId:fleet.id });
-    return { ok:true, won, attack, enemyPower:enemy, losses, loot, strategy:strategy.name, brokePact };
+    gainHeroXp(state, ['commander'], won ? 30 : 12, { fleetId:mission.fleetId });
+    const text = (won ? 'Vítězství' : 'Porážka') + ' u planety ' + planet.name + ' (síla ' + attack +
+      ' vs. obrana ' + enemy + ', ' + strategy.name + ').' +
+      (won ? ' Kořist ' + loot.naquadah + ' Naq, ' + loot.trinium + ' Tri. Planeta je tvoje, flotila se vrací.' : ' Přeživší se vrací domů.');
+    pushMissionHistory(state, { type:'attack', title:(won ? 'Vítězství' : 'Porážka') + ' – ' + planet.name,
+      text, planetId:planet.id, losses, loot, won });
+    pushMessage(state, null, won ? 'Planeta dobyta' : 'Útok odražen', text, won ? 'event' : 'warning');
+    events.push(text);
+  }
+
+  function resolveExpeditionArrival(state, mission, rng, events) {
+    const risk = mission.risk || 'medium';
+    const riskMult = risk === 'high' ? 3 : risk === 'medium' ? 1.8 : 1;
+    const hero = mission.heroId ? (state.heroes || []).find(h => h.id === mission.heroId) : null;
+    const heroBonus = hero ? 0.04 + (clamp(hero.level, 1, 10) - 1) * 0.015 : 0;
+    const power = unitsPower(state, mission.units, true);
+    const strength = clamp(power / 350, 0, 1.4);
+    const roll = rng() - strength * 0.12 - heroBonus;
+    const thresholds = risk === 'high' ? { trap:0.18, pirates:0.45, empty:0.58, loot:0.88 }
+      : risk === 'medium' ? { trap:0.10, pirates:0.30, empty:0.45, loot:0.82 }
+      : { trap:0.05, pirates:0.18, empty:0.35, loot:0.80 };
+    const name = mission.anomalyName || 'Anomálie';
+    let title, text, loot = null, losses = emptyUnits(), won = true;
+    if (roll < thresholds.trap) {
+      const ratio = clamp((risk === 'high' ? 0.35 : risk === 'medium' ? 0.2 : 0.1) - strength * 0.05, 0.03, 0.4);
+      losses = applyLosses(mission.units, ratio, risk === 'low');
+      title = 'Past – ' + name; won = false;
+      text = 'Expedice u ' + name + ' narazila na past. Ztráty: ' + unitsCount(losses) + ' lodí, kořist žádná. Přeživší se vrací.';
+    } else if (roll < thresholds.pirates) {
+      const enemy = Math.round((risk === 'high' ? 700 : risk === 'medium' ? 350 : 150) * (0.8 + rng() * 0.4));
+      const wonFight = power * (0.9 + rng() * 0.2) >= enemy;
+      const ratio = wonFight ? clamp(enemy / Math.max(1, power) * 0.2, 0.02, 0.3)
+                             : clamp(0.3 + enemy / Math.max(1, power) * 0.2, 0.3, 0.7);
+      losses = applyLosses(mission.units, ratio * techEffects(state).lossFactor, risk === 'low');
+      if (wonFight) {
+        loot = { naquadah:Math.round(350 * riskMult), trinium:Math.round(180 * riskMult), fragments:Math.round(3 * riskMult) };
+        state.resources.naquadah += loot.naquadah; state.resources.trinium += loot.trinium;
+        state.techFragments += loot.fragments;
+        title = 'Piráti poraženi – ' + name;
+        text = 'Expedice porazila piráty u ' + name + ' (síla ' + power + ' vs. ' + enemy + '). Kořist ' +
+          loot.naquadah + ' Naq, ' + loot.trinium + ' Tri, ' + loot.fragments + ' fragmentů.';
+      } else {
+        title = 'Piráti – ' + name; won = false;
+        text = 'Piráti u ' + name + ' expedici přemohli (síla ' + power + ' vs. ' + enemy + '). Ztráty: ' +
+          unitsCount(losses) + ' lodí, přeživší se vrací.';
+      }
+    } else if (roll < thresholds.empty) {
+      title = 'Prázdný nález – ' + name;
+      text = 'Expedice u ' + name + ' nic cenného nenašla. Lodě se vrací bez ztrát.';
+    } else if (roll < thresholds.loot) {
+      loot = { naquadah:Math.round((250 + rng() * 250) * riskMult),
+               trinium:Math.round((120 + rng() * 120) * riskMult),
+               fragments:Math.round((2 + rng() * 3) * riskMult) };
+      state.resources.naquadah += loot.naquadah; state.resources.trinium += loot.trinium;
+      state.techFragments += loot.fragments;
+      let foundShip = '';
+      if (rng() < 0.3) { mission.units.universal = (mission.units.universal || 0) + 1; foundShip = ' Navíc našli opuštěnou loď, která se vrací s expedicí.'; }
+      title = 'Kořist – ' + name;
+      text = 'Expedice u ' + name + ' získala ' + loot.naquadah + ' Naq, ' + loot.trinium + ' Tri a ' +
+        loot.fragments + ' fragmentů.' + foundShip;
+    } else {
+      const bankSec = Math.round(240 * riskMult);
+      loot = { fragments:Math.round(4 * riskMult), scienceBankSec:bankSec };
+      state.techFragments += loot.fragments;
+      if (state.researchQueue && state.researchQueue.length) {
+        const active = state.researchQueue[0];
+        active.remainingSec = Math.max(5, active.remainingSec - bankSec);
+        loot.scienceBankSec = 0;
+      } else state.scienceBankSec = (state.scienceBankSec || 0) + bankSec;
+      title = 'Antický archiv – ' + name;
+      text = 'Expedice objevila archiv u ' + name + ': ' + loot.fragments + ' fragmentů a výzkumný bonus ' +
+        Math.round(bankSec / 60) + ' min vědy.';
+    }
+    if (hero) {
+      hero.xp += won ? 25 : 10;
+      while (hero.level < 10 && hero.xp >= hero.level * 100) { hero.xp -= hero.level * 100; hero.level++; }
+    }
+    gainHeroXp(state, ['explorer'], 15);
+    pushMissionHistory(state, { type:'expedition', title, text, losses, loot, won });
+    pushMessage(state, null, title, text, won ? 'event' : 'warning');
+    events.push(text);
+  }
+
+  function resolveMissionArrival(state, mission, rng, events) {
+    const planet = state.planets.find(p => p.id === mission.targetId);
+    if (mission.type === 'attack') { resolveAttackArrival(state, mission, rng, events); return 'return'; }
+    if (mission.type === 'expedition') { resolveExpeditionArrival(state, mission, rng, events); return 'return'; }
+    if (mission.type === 'scout') {
+      if (planet) {
+        planet.scouted = true;
+        const owner = planet.ownerRaceId ? raceById(planet.ownerRaceId) : null;
+        const faction = planet.ownerRaceId ? factionOf(state, planet.ownerRaceId) : null;
+        const text = 'Průzkum planety ' + planet.name + ': obrana ' + planet.defensePower +
+          (owner ? ', drží ji ' + owner.name : '') +
+          (faction ? ', výzkum AI celkem ' + aiResearchTotal(faction) : '') + '. Sonda se vrací.';
+        pushMissionHistory(state, { type:'scout', title:'Průzkum – ' + planet.name, text, planetId:planet.id });
+        events.push(text);
+      }
+      return 'return';
+    }
+    if (mission.type === 'colonize') {
+      if (planet && planet.status === 'neutral') {
+        planet.status = 'owned'; planet.ownerRaceId = state.raceId;
+        planet.population = mission.settlers;
+        planet.buildings = defaultBuildings(false); planet.buildQueue = [];
+        planet.garrison = emptyUnits(); planet.scouted = true; planet.defensePower = 60;
+        gainHeroXp(state, ['explorer','governor'], 30);
+        const text = 'Planeta ' + planet.name + ' byla kolonizována (' + mission.settlers + ' tis. osadníků).';
+        pushMissionHistory(state, { type:'colonize', title:'Kolonizace – ' + planet.name, text, planetId:planet.id, won:true });
+        pushMessage(state, null, 'Nová kolonie', text, 'event');
+        events.push(text);
+        return 'done';
+      }
+      const text = 'Kolonizace selhala: planetu ' + (planet ? planet.name : '?') +
+        ' mezitím obsadil někdo jiný. Osadníci se vrací domů.';
+      pushMissionHistory(state, { type:'colonize', title:'Kolonizace selhala', text, planetId:mission.targetId, won:false });
+      events.push(text);
+      return 'return';
+    }
+    if (mission.type === 'reinforce') {
+      if (planet && (planet.status === 'home' || planet.status === 'owned')) {
+        planet.garrison = planet.garrison || emptyUnits();
+        addUnits(planet.garrison, mission.units);
+        mission.units = emptyUnits();
+        const text = 'Posila dorazila na planetu ' + planet.name + ' a hlídá ji jako posádka. Obrana: ' +
+          defensePower(state, planet) + '.';
+        pushMissionHistory(state, { type:'reinforce', title:'Posila – ' + planet.name, text, planetId:planet.id, won:true });
+        events.push(text);
+        return 'done';
+      }
+      const text = 'Posila se vrací: planeta ' + (planet ? planet.name : '?') + ' už není tvoje.';
+      pushMissionHistory(state, { type:'reinforce', title:'Posila se vrací', text, planetId:mission.targetId, won:false });
+      events.push(text);
+      return 'return';
+    }
+    return 'done';
+  }
+
+  function finishMissionReturn(state, mission, events) {
+    if (mission.type === 'colonize' && mission.settlers > 0) {
+      const source = state.planets.find(p => p.id === mission.sourceId);
+      if (source && (source.status === 'home' || source.status === 'owned')) source.population += mission.settlers;
+    }
+    if (unitsCount(mission.units) > 0) {
+      const fleet = mission.fleetId ? state.fleets.find(f => f.id === Number(mission.fleetId)) : null;
+      if (fleet && mission.type !== 'expedition') addUnits(fleet.units, mission.units);
+      else addUnits(state.reserveUnits, mission.units);
+    }
+    const target = state.planets.find(p => p.id === mission.targetId);
+    const label = MISSION_TYPES[mission.type] || 'Mise';
+    const text = label + (mission.anomalyName ? ' u ' + mission.anomalyName : target ? ' – ' + target.name : '') +
+      (mission.recalled ? ' byla odvolána a flotila je zpět doma.' : ': flotila se vrátila domů.');
+    pushMissionHistory(state, { type:mission.type, title:label + ' – návrat', text, planetId:mission.targetId });
+    events.push(text);
+  }
+
+  /* Posun misí o elapsed sekund; přílety se vyhodnotí jednou, i offline. */
+  function processMissions(state, elapsedSec, rng, events) {
+    rng = typeof rng === 'function' ? rng : Math.random;
+    state.missions = state.missions || [];
+    let left = elapsedSec;
+    let guard = 0;
+    while (left > 0 && state.missions.length && guard++ < 100) {
+      const step = Math.min(left, Math.min.apply(null, state.missions.map(m => Math.max(0, m.remainingSec))));
+      state.missions.forEach(m => { m.remainingSec -= step; });
+      left -= step;
+      const arrived = state.missions.filter(m => m.remainingSec <= 0);
+      if (!arrived.length) break;
+      arrived.forEach(mission => {
+        if (mission.phase === 'outbound') {
+          const outcome = resolveMissionArrival(state, mission, rng, events);
+          if (outcome === 'return') {
+            mission.phase = 'returning';
+            mission.totalSec = mission.travelSec;
+            mission.remainingSec = mission.travelSec;
+          } else {
+            state.missions = state.missions.filter(m => m !== mission);
+          }
+        } else {
+          finishMissionReturn(state, mission, events);
+          state.missions = state.missions.filter(m => m !== mission);
+        }
+      });
+      if (step === 0 && !arrived.length) break;
+    }
+  }
+
+  function processAiMissions(state, elapsedSec, events) {
+    state.aiMissions = state.aiMissions || [];
+    state.aiMissions = state.aiMissions.filter(m => {
+      m.remainingSec -= elapsedSec;
+      if (m.remainingSec > 0) return true;
+      const planet = state.planets.find(p => p.id === m.targetId);
+      const aiRace = raceById(m.raceId);
+      const faction = factionOf(state, m.raceId);
+      if (!planet || !aiRace) return false;
+      if (m.type === 'colonize' && planet.status === 'neutral') {
+        planet.status = 'ai'; planet.ownerRaceId = m.raceId;
+        planet.defensePower = Math.max(planet.defensePower, Math.round(120 + (faction ? faction.power : 200) * 0.3));
+        planet.population = Math.max(planet.population, 15);
+        if (faction) faction.power += 40;
+        const text = aiRace.name + ' kolonizovali planetu ' + planet.name + ' (' + planet.galaxy + ').';
+        pushMessage(state, m.raceId, 'AI kolonizace', text, 'event');
+        events.push(text);
+      } else if (m.type === 'conquer' && planet.status === 'ai' && planet.ownerRaceId !== m.raceId
+                 && m.power > planet.defensePower * 1.4) {
+        const former = factionOf(state, planet.ownerRaceId);
+        planet.ownerRaceId = m.raceId;
+        planet.defensePower = Math.round(m.power * 0.4);
+        if (former) former.power = Math.max(50, former.power - 100);
+        const text = aiRace.name + ' dobyli planetu ' + planet.name + '.';
+        pushMessage(state, m.raceId, 'Válka ras', text, 'event');
+        events.push(text);
+      }
+      return false;
+    });
   }
 
 
@@ -1015,13 +1486,14 @@
 
     if (roll < 0.3 && neutral.length) {
       const planet = neutral[Math.floor(rng() * neutral.length)];
-      planet.status = 'ai'; planet.ownerRaceId = faction.raceId;
-      planet.defensePower = Math.max(planet.defensePower, Math.round(120 + faction.power * 0.3));
-      planet.population = Math.max(planet.population, 15);
-      faction.power += 40;
-      const text = aiRace.name + ' kolonizovali planetu ' + planet.name + ' (' + planet.galaxy + ').';
-      pushMessage(state, faction.raceId, 'AI kolonizace', text, 'event');
-      events.push(text);
+      if (!(state.aiMissions || []).some(m => m.targetId === planet.id)) {
+        const source = ownPlanets[0] || planet;
+        const quote = travelQuote(state, planetCoords(state, source.id), planetCoords(state, planet.id), { raceId:faction.raceId });
+        state.aiMissions = state.aiMissions || [];
+        state.aiMissions.push({ raceId:faction.raceId, type:'colonize', sourceId:source.id,
+          targetId:planet.id, power:faction.power, remainingSec:quote.travelSec, totalSec:quote.travelSec });
+        events.push(aiRace.name + ' vyslali kolonizační loď k planetě ' + planet.name + '.');
+      }
     } else if (roll < 0.55) {
       const gain = Math.round(25 + aiRace.army * 35 + rng() * 30);
       faction.power += gain;
@@ -1044,14 +1516,14 @@
       const targets = state.planets.filter(p => p.status === 'ai' && p.ownerRaceId !== faction.raceId);
       if (targets.length && rng() < aiRace.aggression) {
         const planet = targets[Math.floor(rng() * targets.length)];
-        if (faction.power > planet.defensePower * 1.4) {
-          const former = state.aiFactions.find(f => f.raceId === planet.ownerRaceId);
-          planet.ownerRaceId = faction.raceId;
-          planet.defensePower = Math.round(faction.power * 0.4);
-          if (former) former.power = Math.max(50, former.power - 100);
-          const text = aiRace.name + ' dobyli planetu ' + planet.name + '.';
-          pushMessage(state, faction.raceId, 'Válka ras', text, 'event');
-          events.push(text);
+        if (faction.power > planet.defensePower * 1.4
+            && !(state.aiMissions || []).some(m => m.targetId === planet.id)) {
+          const source = ownPlanets[0] || planet;
+          const quote = travelQuote(state, planetCoords(state, source.id), planetCoords(state, planet.id), { raceId:faction.raceId });
+          state.aiMissions = state.aiMissions || [];
+          state.aiMissions.push({ raceId:faction.raceId, type:'conquer', sourceId:source.id,
+            targetId:planet.id, power:faction.power, remainingSec:quote.travelSec, totalSec:quote.travelSec });
+          events.push(aiRace.name + ' vyslali flotilu na planetu ' + planet.name + '.');
         } else { faction.power += 20; }
       } else { faction.power += 20; }
     } else {
@@ -1062,9 +1534,15 @@
         if (faction.status === 'neutral') setDiplomacy(state, faction, 'war', -20);
         const planet = colonies[Math.floor(rng() * colonies.length)];
         const power = Math.round(faction.power * (0.55 + rng() * 0.3));
-        state.pendingAttacks.push({ raceId:faction.raceId, planetId:planet.id, power, remainingSec:300 });
-        const text = aiRace.name + ' vyslali flotilu (síla ~' + power + ') na tvou planetu ' + planet.name +
-                     '. Dorazí za 5 minut – posil flotily a morálku, ať ji ubráníš.';
+        const source = ownPlanets[0] || state.planets.find(pl => pl.galaxy === planet.galaxy) || planet;
+        const quote = travelQuote(state, planetCoords(state, source.id), planetCoords(state, planet.id), { raceId:faction.raceId });
+        const travelSec = Math.max(240, quote.travelSec);
+        state.pendingAttacks.push({ raceId:faction.raceId, planetId:planet.id, sourceId:source.id,
+          power, remainingSec:travelSec, totalSec:travelSec });
+        const text = aiRace.name + ' vyslali flotilu' +
+          (radarPowerKnown(state) ? ' (síla ~' + power + ')' : ' (síla neznámá – senzory úroveň 2 ji odhalí)') +
+          ' na tvou planetu ' + planet.name + '. Dorazí za ' + Math.ceil(travelSec / 60) +
+          ' min – pošli posilu v Armádě → Mise, nebo vyjednávej.';
         pushMessage(state, faction.raceId, 'Varování: útok AI', text, 'warning');
         events.push(text);
       } else {
@@ -1106,6 +1584,7 @@
         state.morale = clamp(state.morale - 8, 10, 100);
         const text = (aiRace ? aiRace.name : 'AI') + ' dobyli tvou planetu ' + planet.name + ' (útok ' + atk.power + ' vs. obrana ' + defense + ').';
         pushMessage(state, atk.raceId, 'Planeta ztracena', text, 'warning');
+        pushMissionHistory(state, { type:'defense', title:'Planeta ztracena – ' + planet.name, text, planetId:planet.id, won:false });
         state.battleLogs.unshift({ time:new Date().toISOString(), target:planet.name, won:false, fleetPower:defense, enemyPower:atk.power, losses:{}, strategy:'Obrana' });
         events.push(text);
       } else {
@@ -1113,6 +1592,7 @@
         state.resources.naquadah += 100;
         const text = 'Útok na planetu ' + planet.name + ' byl odražen (útok ' + atk.power + ' vs. obrana ' + defense + '). Kořist 100 Naquadahu.';
         pushMessage(state, atk.raceId, 'Útok odražen', text, 'event');
+        pushMissionHistory(state, { type:'defense', title:'Útok odražen – ' + planet.name, text, planetId:planet.id, won:true });
         state.battleLogs.unshift({ time:new Date().toISOString(), target:planet.name, won:true, fleetPower:defense, enemyPower:atk.power, losses:{}, strategy:'Obrana' });
         events.push(text);
       }
@@ -1194,6 +1674,15 @@
       }
     }
 
+    processMissions(state, capped, rng, events);
+    processAiMissions(state, capped, events);
+    /* Anomálie expirují a nahrazují se novými (AI expedice neřeší). */
+    state.anomalies = (state.anomalies || []).filter(a => {
+      a.expiresInSec = num(a.expiresInSec, 3600) - capped;
+      return a.expiresInSec > 0;
+    });
+    ensureAnomalies(state, rng);
+
     resolvePendingAttacks(state, capped, events);
 
     /* AI tah každou minutu, offline strop 1 hodina. */
@@ -1261,12 +1750,7 @@
   }
 
   function exploreAnomaly(state, id) {
-    const anomaly = state.anomalies.find(a => a.id === Number(id));
-    if (!anomaly) return { ok:false, reason:'Anomálie nebyla nalezena.' };
-    if (anomaly.rewardType === 'techFragments') state.techFragments += anomaly.rewardValue;
-    else if (anomaly.rewardType === 'naquadah' || anomaly.rewardType === 'trinium') state.resources[anomaly.rewardType] += anomaly.rewardValue;
-    state.anomalies = state.anomalies.filter(a => a.id !== anomaly.id);
-    return { ok:true, anomaly };
+    return { ok:false, reason:'Anomálii prozkoumá expedice – vyšli lodě v Armádě → Mise.' };
   }
 
   /* ---------- Normalizace a migrace ---------- */
@@ -1296,6 +1780,7 @@
       p.buildQueue = saved.buildQueue.filter(q => q && BUILDINGS[q.building] && num(q.remainingSec) > 0)
         .slice(0,3).map(q => ({ building:q.building, remainingSec:num(q.remainingSec), totalSec:num(q.totalSec, q.remainingSec) }));
     }
+    p.garrison = sanitizeUnits(saved.garrison);
     p.buildsToday = clamp(Math.floor(num(saved.buildsToday)), 0, DAILY_BUILD_LIMIT);
     p.buildDay = typeof saved.buildDay === 'string' ? saved.buildDay : '';
     return p;
@@ -1350,10 +1835,7 @@
       });
     }
     if (Array.isArray(saved.battleLogs)) state.battleLogs = saved.battleLogs.filter(x => x && typeof x === 'object').slice(0,30);
-    if (Array.isArray(saved.anomalies)) {
-      const ids = saved.anomalies.map(a => a && a.id);
-      state.anomalies = state.anomalies.filter(a => ids.includes(a.id));
-    }
+    /* Staré anomálie se nahradí novými expedičními cíli v24. */
     /* Rasa se vybere při prvním spuštění, postup se neztratí. Hrdinové se inicializují po výběru rasy. */
     state.needsRaceChoice = true; state.raceId = null;
     return state;
@@ -1362,7 +1844,7 @@
   function normalizeState(config, saved, nowMs) {
     const now = nowMs || Date.now();
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return createInitialState(config, now);
-    if (![VERSION, 'v21', 'v20'].includes(saved.version)) return migrateOldSave(config, saved, now);
+    if (![VERSION, 'v23', 'v21', 'v20'].includes(saved.version)) return migrateOldSave(config, saved, now);
     const fromV20 = saved.version === 'v20';
     const state = createInitialState(config, now);
     state.raceId = raceById(saved.raceId) ? saved.raceId : null;
@@ -1454,10 +1936,61 @@
           .slice(0,3).map(a => ({ raceId:a.raceId, planetId:a.planetId, power:clamp(Math.round(num(a.power)),0,100000), remainingSec:num(a.remainingSec) }))
       : [];
     state.battleLogs = Array.isArray(saved.battleLogs) ? saved.battleLogs.filter(x => x && typeof x === 'object').slice(0,30) : [];
-    if (Array.isArray(saved.anomalies)) {
-      const ids = saved.anomalies.map(a => a && a.id);
-      state.anomalies = state.anomalies.filter(a => ids.includes(a.id));
-    }
+    state.anomalies = Array.isArray(saved.anomalies)
+      ? saved.anomalies.filter(a => a && typeof a === 'object' && RISK_LABEL[a.risk] && num(a.expiresInSec) > 0)
+          .slice(0,6).map(a => ({ id:Math.max(1, Math.floor(num(a.id, 1))),
+            name:String(a.name || 'Anomálie').slice(0,60), desc:String(a.desc || '').slice(0,160),
+            risk:a.risk, lootHint:String(a.lootHint || '').slice(0,80),
+            galaxy:['Mléčná dráha','Pegasus','Ida'].includes(a.galaxy) ? a.galaxy : 'Mléčná dráha',
+            x:clamp(num(a.x,50),0,100), y:clamp(num(a.y,34),0,68),
+            nearPlanetId: state.planets.some(pl => pl.id === a.nearPlanetId) ? a.nearPlanetId : null,
+            expiresInSec:clamp(num(a.expiresInSec),1,86400) }))
+      : [];
+    state.anomalySeq = Math.max(1, Math.floor(num(saved.anomalySeq, 1)),
+      state.anomalies.reduce((s,a) => Math.max(s, a.id + 1), 1));
+    ensureAnomalies(state);
+    state.scienceBankSec = clamp(Math.round(num(saved.scienceBankSec)), 0, 86400);
+    state.missions = Array.isArray(saved.missions)
+      ? saved.missions.filter(m => m && MISSION_TYPES[m.type])
+          .slice(0,6).map(m => ({ id:Math.max(1, Math.floor(num(m.id,1))), type:m.type,
+            phase:m.phase === 'returning' ? 'returning' : 'outbound', recalled:m.recalled === true,
+            sourceId: state.planets.some(pl => pl.id === m.sourceId) ? m.sourceId : 'home',
+            targetId: state.planets.some(pl => pl.id === m.targetId) ? m.targetId : null,
+            fleetId: state.fleets.some(f => f.id === Number(m.fleetId)) ? Number(m.fleetId) : null,
+            strategyId: STRATEGIES.some(s => s.id === m.strategyId) ? m.strategyId : null,
+            heroId: typeof m.heroId === 'string' ? m.heroId.slice(0,60) : null,
+            anomalyId: m.anomalyId ? Math.floor(num(m.anomalyId)) : null,
+            anomalyName: m.anomalyName ? String(m.anomalyName).slice(0,60) : null,
+            risk: RISK_LABEL[m.risk] ? m.risk : null,
+            targetX:clamp(num(m.targetX,50),0,100), targetY:clamp(num(m.targetY,34),0,68),
+            targetGalaxy: typeof m.targetGalaxy === 'string' ? m.targetGalaxy.slice(0,30) : null,
+            units:sanitizeUnits(m.units), settlers:clamp(Math.floor(num(m.settlers)),0,30),
+            travelSec:clamp(Math.round(num(m.travelSec,300)),30,86400),
+            totalSec:clamp(Math.round(num(m.totalSec, m.travelSec || 300)),30,86400),
+            remainingSec:clamp(Math.round(num(m.remainingSec, m.travelSec || 300)),1,86400),
+            fuel:clamp(Math.round(num(m.fuel)),0,100000) }))
+          .filter(m => m.type === 'expedition' || m.targetId)
+      : [];
+    state.aiMissions = Array.isArray(saved.aiMissions)
+      ? saved.aiMissions.filter(m => m && raceById(m.raceId) && ['colonize','conquer'].includes(m.type)
+            && state.planets.some(pl => pl.id === m.targetId) && num(m.remainingSec) > 0)
+          .slice(0,10).map(m => ({ raceId:m.raceId, type:m.type,
+            sourceId: state.planets.some(pl => pl.id === m.sourceId) ? m.sourceId : null,
+            targetId:m.targetId, power:clamp(Math.round(num(m.power)),0,100000),
+            remainingSec:clamp(num(m.remainingSec),1,86400), totalSec:clamp(num(m.totalSec, m.remainingSec),1,86400) }))
+      : [];
+    state.missionHistory = Array.isArray(saved.missionHistory)
+      ? saved.missionHistory.filter(h => h && typeof h === 'object').slice(0,50)
+          .map(h => ({ id:Math.floor(num(h.id,1)), time:num(h.time, now),
+            type:String(h.type || 'event').slice(0,30), title:String(h.title || '').slice(0,90),
+            text:String(h.text || '').slice(0,320),
+            planetId: state.planets.some(pl => pl.id === h.planetId) ? h.planetId : null,
+            losses: h.losses && typeof h.losses === 'object' ? sanitizeUnits(h.losses) : null,
+            loot: h.loot && typeof h.loot === 'object' ? h.loot : null, won:h.won }))
+      : [];
+    state.missionSeq = Math.max(1, Math.floor(num(saved.missionSeq, 1)),
+      state.missions.reduce((s,m) => Math.max(s, m.id + 1), 1),
+      state.missionHistory.reduce((s,h) => Math.max(s, h.id + 1), 1));
     state.heroes = Array.isArray(saved.heroes)
       ? saved.heroes.filter(h => h && h.raceId === state.raceId && HERO_ROLES[h.role])
           .slice(0,5).map(h => {
@@ -1506,7 +2039,10 @@
     buildingCost, startBuilding, researchCost, applyResearch, enqueueResearch, cancelResearch,
     researchLevel, projectedResearchLevel, hasTech, hasRaceTech, techEffects, techStatus,
     techMissingPrereq, sciencePerMinute, labLevels, isUnitUnlocked, isBuildingUnlocked, aiResearchTotal,
-    recruitUnit, deployUnit, colonizeCost, colonizePlanet, scoutPlanet, attackPlanet,
+    recruitUnit, deployUnit, colonizeCost, colonizePlanet, scoutPlanet, scoutCost, attackPlanet,
+    MISSION_TYPES, RISK_LABEL, planetCoords, distanceBetween, travelQuote, missionQuote,
+    launchReinforce, launchExpedition, expeditionShipsAvailable, recallMission,
+    missionTargetCoords, missionProgress, radarPowerKnown, ensureAnomalies, processMissions,
     acceptOffer, declineOffer, haggleOffer, exchange, aiTurn, tick, unitName, exploreAnomaly,
     heroDef, heroPool, heroBonuses, activeHeroes, heroRecruitCost, recruitHero, assignHero, gainHeroXp,
     factionOf, playerPower, tradeRoutes, tradeRouteIncome, marketPrices, marketQuote, marketTrade,

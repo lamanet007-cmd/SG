@@ -1,5 +1,5 @@
 {
-  "version": "v23",
+  "version": "v24",
   "startingResources": {
     "naquadah": 1200,
     "trinium": 650,
@@ -11,25 +11,40 @@
   },
   "anomalies": [
     {
-      "id": 1,
       "name": "Starověká pevnost",
       "desc": "Opuštěná základna plná technologií.",
-      "rewardType": "techFragments",
-      "rewardValue": 5
+      "risk": "medium",
+      "lootHint": "fragmenty a výzkum"
     },
     {
-      "id": 2,
       "name": "Naleziště krystalů",
       "desc": "Zóna bohatá na volný naquadah.",
-      "rewardType": "naquadah",
-      "rewardValue": 500
+      "risk": "low",
+      "lootHint": "suroviny"
     },
     {
-      "id": 3,
       "name": "Anomální zóna",
       "desc": "Nestabilní prostor prověří posádku.",
-      "rewardType": "trinium",
-      "rewardValue": 150
+      "risk": "high",
+      "lootHint": "velká kořist, velké riziko"
+    },
+    {
+      "name": "Vrak starověké lodě",
+      "desc": "Trosky s funkčními systémy.",
+      "risk": "medium",
+      "lootHint": "lodě a fragmenty"
+    },
+    {
+      "name": "Neznámý signál",
+      "desc": "Opakující se vysílání z prázdna.",
+      "risk": "low",
+      "lootHint": "suroviny nebo výzkum"
+    },
+    {
+      "name": "Pirátské doupě",
+      "desc": "Úkryt nájezdníků plný lupu.",
+      "risk": "high",
+      "lootHint": "velká kořist po boji"
     }
   ]
 }

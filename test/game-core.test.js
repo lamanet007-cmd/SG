@@ -46,11 +46,13 @@ test('kolonizace: cena, osadníci ze zdrojové planety, počáteční budovy', (
   const r = Core.colonizePlanet(s, 'abydos', 'home', 10);
   assert.equal(r.ok, true);
   const abydos = s.planets.find(p => p.id === 'abydos');
+  assert.equal(abydos.status, 'neutral'); // v24: kolonizační loď teprve letí
+  Core.tick(s, T0 + (r.travelSec + 5) * 1000, () => 0.99);
   assert.equal(abydos.status, 'owned');
   assert.equal(abydos.population, 10);
-  assert.equal(home.population, beforePop - 10);
-  assert.equal(s.resources.naquadah, 1200 - 500);
-  assert.equal(s.resources.trinium, 650 - 250);
+  assert.ok(home.population >= beforePop - 10 && home.population < beforePop - 9); // osadníci pryč, růst mezitím
+  assert.ok(s.resources.naquadah >= 1200 - 500 - r.fuel); // cena + palivo, produkce mezitím přibyla
+  assert.ok(s.resources.trinium >= 650 - 250);
   assert.equal(abydos.buildings.mineNaquadah, 1);
 });
 
@@ -137,20 +139,27 @@ test('průzkum odhalí obranu za energii', () => {
   const energyBefore = s.resources.energy;
   const r = Core.scoutPlanet(s, 'chulak');
   assert.equal(r.ok, true);
-  assert.equal(r.defensePower, chulak.defensePower);
+  assert.equal(chulak.scouted, false); // v24: sonda teprve letí
   assert.ok(s.resources.energy < energyBefore);
+  Core.tick(s, T0 + (r.travelSec + 5) * 1000, () => 0.99);
+  assert.equal(chulak.scouted, true);
+  assert.ok(s.missionHistory.some(h => h.type === 'scout'));
 });
 
 test('útok se strategií: vítězství připojí planetu, ztráty a kořist', () => {
   const s = fresh('earth');
   s.fleets[0].units.ship = 10;
   const naqBefore = s.resources.naquadah;
-  const r = Core.attackPlanet(s, 'chulak', 1, 'envelop', () => 0.5);
+  const r = Core.attackPlanet(s, 'chulak', 1, 'envelop');
   assert.equal(r.ok, true);
-  assert.equal(r.won, true);
+  assert.equal(s.fleets[0].units.ship, 0); // v24: flotila je na misi, nebrání domov
+  Core.tick(s, T0 + (r.travelSec + 5) * 1000, () => 0.5);
   assert.equal(s.planets.find(p => p.id === 'chulak').status, 'owned');
   assert.ok(s.resources.naquadah > naqBefore);
   assert.equal(s.battleLogs.length, 1);
+  Core.tick(s, T0 + (r.travelSec * 2 + 10) * 1000, () => 0.99);
+  assert.ok(s.fleets[0].units.ship > 0); // přeživší se vrátili
+  assert.equal(s.missions.length, 0);
   assert.equal(s.battleLogs[0].strategy, 'Sevření');
 });
 
@@ -166,7 +175,10 @@ test('AI tah kolonizuje neutrální planetu', () => {
   const neutralBefore = s.planets.filter(p => p.status === 'neutral').length;
   /* rng: frakce 0, roll 0.1 → kolonizace, planeta 0 */
   Core.aiTurn(s, seqRng([0, 0.1, 0]));
-  assert.equal(s.planets.filter(p => p.status === 'neutral').length, neutralBefore - 1);
+  assert.equal(s.aiMissions.length, 1); // v24: AI kolonizační loď letí
+  assert.equal(s.planets.filter(p => p.status === 'neutral').length, neutralBefore);
+  Core.tick(s, T0 + 3600 * 1000, () => 0.99);
+  assert.ok(s.planets.filter(p => p.status === 'neutral').length < neutralBefore);
   assert.ok(s.messages.length >= 1);
 });
 
@@ -198,13 +210,14 @@ test('vlastní směna surovin s poplatkem', () => {
 
 test('AI neútočí na hráče hned na začátku (ochranná lhůta)', () => {
   const s = fresh('earth');
-  Core.colonizePlanet(s, 'abydos', 'home', 10);
+  const col1 = Core.colonizePlanet(s, 'abydos', 'home', 10);
+  Core.tick(s, T0 + (col1.travelSec + 5) * 1000, () => 0.99);
   s.ageSec = 60; // 1 minuta hry
   for (let i = 0; i < 20; i++) Core.aiTurn(s, seqRng([0, 0.95, 0.01]));
   assert.equal(s.pendingAttacks.length, 0);
 });
 
-test('migrace v19 → v23 zachová postup a nabídne výběr rasy', () => {
+test('migrace v19 → v24 zachová postup a nabídne výběr rasy', () => {
   const old = {
     version: 'v19',
     resources: { naquadah: 3000, trinium: 1500, energy: 40, maxEnergy: 100 },
@@ -220,7 +233,7 @@ test('migrace v19 → v23 zachová postup a nabídne výběr rasy', () => {
     techFragments: 9, battleLogs: [], anomalies: [{ id: 2 }]
   };
   const s = Core.normalizeState(config, old, T0);
-  assert.equal(s.version, 'v23');
+  assert.equal(s.version, 'v24');
   assert.equal(s.needsRaceChoice, true);
   assert.equal(s.resources.naquadah, 3000);
   assert.equal(s.research.weapons.level, 2);
@@ -231,7 +244,7 @@ test('migrace v19 → v23 zachová postup a nabídne výběr rasy', () => {
   assert.equal(s.planets.find(p => p.id === 'chulak').status, 'ai');
   assert.equal(s.planets.find(p => p.id === 'home').buildings.mineNaquadah, 3);
   assert.equal(s.techFragments, 9);
-  assert.equal(s.anomalies.length, 1);
+  assert.equal(s.anomalies.length, 3); // v24: nové expediční cíle
   /* Po výběru rasy postup zůstává. */
   Core.chooseRace(s, 'earth');
   assert.equal(s.resources.naquadah, 3000);
@@ -259,14 +272,16 @@ test('normalizace poškozeného savu', () => {
   assert.equal(s.aiFactions.length, 15);
 });
 
-test('save v23 přežije normalizaci (round-trip)', () => {
+test('save v24 přežije normalizaci (round-trip)', () => {
   const s = fresh('asgard');
-  Core.colonizePlanet(s, 'athos', 'home', 10);
+  const col = Core.colonizePlanet(s, 'athos', 'home', 10);
   Core.recruitUnit(s, 'infantry', 5);
   const loaded = Core.normalizeState(config, JSON.parse(JSON.stringify(s)), T0);
   assert.equal(loaded.raceId, 'asgard');
-  assert.equal(loaded.planets.find(p => p.id === 'athos').status, 'owned');
+  assert.equal(loaded.missions.length, 1); // mise přežije uložení
   assert.equal(loaded.unitQueue.length, 1);
+  Core.tick(loaded, T0 + (col.travelSec + 5) * 1000, () => 0.99);
+  assert.equal(loaded.planets.find(p => p.id === 'athos').status, 'owned');
   assert.equal(loaded.needsRaceChoice, false);
 });
 
@@ -394,7 +409,8 @@ test('v21 diplomacie: odmítnutí aliance, tribut, porušení paktu útokem', ()
 
 test('v21 spojenec neútočí a nákup jednotek od AI respektuje kapacitu', () => {
   const s = fresh('earth');
-  Core.colonizePlanet(s, 'abydos', 'home', 10);
+  const col2 = Core.colonizePlanet(s, 'abydos', 'home', 10);
+  Core.tick(s, T0 + (col2.travelSec + 5) * 1000, () => 0.99);
   s.ageSec = 7200;
   const goauld = Core.factionOf(s, 'goauld');
   goauld.status = 'alliance'; goauld.relation = 80;
@@ -409,14 +425,15 @@ test('v21 spojenec neútočí a nákup jednotek od AI respektuje kapacitu', () =
   assert.equal(Core.buyUnitsFromAi(s, 'goauld', 'infantry', 1).ok, false); // válka
 });
 
-test('v23 migrace v20 → v23 zachová postup, přidá hrdiny/vztahy/trh', () => {
+test('v24 migrace v20 → v24 zachová postup, přidá hrdiny/vztahy/trh', () => {
   const v20 = fresh('earth');
-  Core.colonizePlanet(v20, 'abydos', 'home', 10);
-  v20.version = 'v20';
+  const col3 = Core.colonizePlanet(v20, 'abydos', 'home', 10);
+  Core.tick(v20, T0 + (col3.travelSec + 5) * 1000, () => 0.99);
+  v20.version = 'v20'; delete v20.missions; delete v20.missionHistory;
   delete v20.heroes; delete v20.market;
   v20.aiFactions.forEach(f => { f.relation = 75; delete f.status; });
   const s = Core.normalizeState(config, JSON.parse(JSON.stringify(v20)), T0);
-  assert.equal(s.version, 'v23');
+  assert.equal(s.version, 'v24');
   assert.equal(s.raceId, 'earth');
   assert.equal(s.planets.find(p => p.id === 'abydos').status, 'owned');
   assert.equal(s.heroes.length, 2);
@@ -581,7 +598,7 @@ test('v23 migrace starého výzkumu do stromu bez ztráty bonusů', () => {
   };
   delete saved.researchQueue;
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v23');
+  assert.equal(loaded.version, 'v24');
   assert.equal(loaded.research.weapons.level, 3);
   assert.equal(loaded.research.shields.level, 2);
   assert.equal(loaded.research.hyperdrive.level, 2);
@@ -611,4 +628,169 @@ test('v23 poškozený save: výzkum, fronta i AI výzkum se normalizují', () =>
   assert.equal(s.researchQueue[0].techId, 'shields');
   assert.equal(Core.factionOf(s, 'tollan').research.military, 20);
   assert.equal(Core.factionOf(s, 'tollan').research.economy, 0);
+});
+
+/* ---------- v24: mise, expedice, radar, problikávání ---------- */
+test('v24 čas letu: vzdálenost, jiná galaxie, hyperpohon a velitel zrychlí', () => {
+  const s = fresh('earth');
+  const near = Core.missionQuote(s, 'home', 'abydos', {});
+  const far = Core.missionQuote(s, 'home', 'langara', {});
+  const cross = Core.missionQuote(s, 'home', 'atlantis', {});
+  assert.ok(near.travelSec >= 120 && near.travelSec <= 300);
+  assert.ok(far.travelSec > near.travelSec);
+  assert.ok(cross.travelSec > far.travelSec && cross.crossGalaxy);
+  assert.ok(cross.fuel > near.fuel);
+  s.research.hyperdrive.level = 5; s.research.hyperdrive2.level = 2;
+  assert.ok(Core.missionQuote(s, 'home', 'abydos', {}).travelSec < near.travelSec);
+  const s2 = fresh('earth');
+  Core.assignHero(s2, "earth-commander", 'fleet', 1);
+  assert.ok(Core.missionQuote(s2, 'home', 'abydos', { fleetId:1 }).travelSec <
+    Core.missionQuote(s2, 'home', 'abydos', {}).travelSec);
+});
+
+test('v24 odvolání flotily: návrat podle uletěné vzdálenosti, palivo pryč', () => {
+  const s = fresh('earth');
+  s.fleets[0].units.ship = 5;
+  const naqBefore = s.resources.naquadah;
+  const r = Core.attackPlanet(s, 'chulak', 1, 'envelop');
+  assert.equal(r.ok, true);
+  assert.ok(s.resources.naquadah < naqBefore);
+  Core.tick(s, T0 + 60 * 1000, () => 0.99);
+  const recall = Core.recallMission(s, r.mission.id);
+  assert.equal(recall.ok, true);
+  assert.ok(recall.returnSec <= 65);
+  assert.equal(Core.recallMission(s, r.mission.id).ok, false); // už se vrací
+  Core.tick(s, T0 + 180 * 1000, () => 0.99);
+  assert.equal(s.missions.length, 0);
+  assert.equal(s.fleets[0].units.ship, 5);
+  assert.equal(s.planets.find(p => p.id === 'chulak').status, 'ai');
+});
+
+test('v24 offline dokončení mise bez duplicity', () => {
+  const s = fresh('earth');
+  s.fleets[0].units.ship = 10;
+  const r = Core.attackPlanet(s, 'chulak', 1, 'envelop');
+  const loaded = Core.normalizeState(config, JSON.parse(JSON.stringify(s)), T0);
+  Core.tick(loaded, T0 + 4 * 3600 * 1000, () => 0.5);
+  assert.equal(loaded.planets.find(p => p.id === 'chulak').status, 'owned');
+  assert.equal(loaded.missions.length, 0);
+  const historyCount = loaded.missionHistory.length;
+  const ships = loaded.fleets[0].units.ship;
+  Core.tick(loaded, T0 + 5 * 3600 * 1000, () => 0.5);
+  assert.equal(loaded.missionHistory.length, historyCount);
+  assert.equal(loaded.fleets[0].units.ship, ships);
+  assert.ok(r.travelSec > 0);
+});
+
+test('v24 expedice: kořist, piráti i past podle rng, lodě se vrací', () => {
+  const setup = risk => {
+    const s = fresh('earth');
+    s.reserveUnits.ship = 6;
+    s.anomalies = [{ id:99, name:'Testovací anomálie', desc:'', risk, lootHint:'suroviny',
+      galaxy:'Mléčná dráha', x:24, y:42, nearPlanetId:'abydos', expiresInSec:3600 }];
+    s.anomalySeq = 100;
+    const r = Core.launchExpedition(s, 99, 4, "earth-commander", 'home');
+    assert.equal(r.ok, true);
+    assert.equal(s.reserveUnits.ship, 2);
+    return { s, r };
+  };
+  /* Kořist: roll vysoko, ale pod archivem. */
+  let { s, r } = setup('low');
+  const naqBefore = s.resources.naquadah;
+  Core.tick(s, T0 + (r.travelSec + 5) * 1000, seqRng([0.7, 0.5, 0.9]));
+  assert.ok(s.missionHistory.some(h => h.type === 'expedition' && h.loot && h.loot.naquadah > 0));
+  Core.tick(s, T0 + (r.travelSec * 2 + 10) * 1000, () => 0.99);
+  assert.equal(s.reserveUnits.ship, 6);
+  assert.ok(s.resources.naquadah > naqBefore - r.fuel);
+  /* Piráti: slabá expedice prohraje a má ztráty. */
+  ({ s, r } = setup('high'));
+  s.missions[0].units = { infantry:0, universal:1, ship:0, capital:0 };
+  Core.tick(s, T0 + (r.travelSec + 5) * 1000, seqRng([0.3, 0.5, 0.5]));
+  assert.ok(s.missionHistory.some(h => h.type === 'expedition' && h.won === false));
+  /* Past při nízkém riziku nikdy nesmaže celou expedici. */
+  ({ s, r } = setup('low'));
+  Core.tick(s, T0 + (r.travelSec + 5) * 1000, seqRng([0.0]));
+  const survivors = Core.UNIT_KEYS.reduce((sum, k) => sum + s.missions[0].units[k], 0);
+  assert.ok(survivors >= 1);
+  assert.ok(s.missionHistory.some(h => h.title.includes('Past')));
+});
+
+test('v24 anomálie expirují a nahrazují se, vždy aspoň 3', () => {
+  const s = fresh('earth');
+  assert.ok(s.anomalies.length >= 3);
+  s.anomalies.forEach(a => { a.expiresInSec = 10; });
+  Core.tick(s, T0 + 60 * 1000, () => 0.42);
+  assert.ok(s.anomalies.length >= 3);
+  assert.ok(s.anomalies.every(a => a.expiresInSec > 0 && a.risk && a.galaxy));
+});
+
+test('v24 radar: AI flotila má čas letu, senzory odhalí sílu, posila brání', () => {
+  const s = fresh('earth');
+  const col = Core.colonizePlanet(s, 'abydos', 'home', 10);
+  Core.tick(s, T0 + (col.travelSec + 5) * 1000, () => 0.99);
+  s.ageSec = 7200;
+  const goauld = Core.factionOf(s, 'goauld');
+  goauld.status = 'war'; goauld.relation = -80;
+  /* rng: frakce goauld (index 0), roll 0.95 útok, planeta 0, síla. */
+  Core.aiTurn(s, seqRng([0, 0.95, 0, 0.5]));
+  assert.equal(s.pendingAttacks.length, 1);
+  const atk = s.pendingAttacks[0];
+  assert.ok(atk.remainingSec >= 240 && atk.sourceId);
+  assert.equal(Core.radarPowerKnown(s), false);
+  s.research.sensors.level = 2;
+  assert.equal(Core.radarPowerKnown(s), true);
+  /* Posila: flotila na Abydos zvýší jeho obranu, po příletu je posádka. */
+  const abydos = s.planets.find(p => p.id === 'abydos');
+  const defenseBefore = Core.defensePower(s, abydos);
+  s.fleets[0].units.ship = 3;
+  const defenseWithFleet = Core.defensePower(s, abydos);
+  const r = Core.launchReinforce(s, 1, 'abydos', 'home');
+  assert.equal(r.ok, true);
+  assert.ok(Core.defensePower(s, abydos) < defenseWithFleet); // cestou nebrání
+  Core.tick(s, T0 + (col.travelSec + r.travelSec + 10) * 1000, () => 0.99);
+  assert.equal(abydos.garrison.ship, 3);
+  assert.ok(Core.defensePower(s, abydos) >= defenseBefore);
+  assert.ok(s.missionHistory.some(h => h.type === 'reinforce'));
+});
+
+test('v24 migrace v23 → v24 bez ztráty jednotek, poškozené mise se normalizují', () => {
+  const s = fresh('earth');
+  s.fleets[0].units.ship = 4; s.reserveUnits.infantry = 12;
+  const saved = JSON.parse(JSON.stringify(s));
+  saved.version = 'v23';
+  delete saved.missions; delete saved.missionHistory; delete saved.aiMissions;
+  saved.anomalies = [{ id:2, name:'Stará', rewardType:'naquadah', rewardValue:500 }];
+  const loaded = Core.normalizeState(config, saved, T0);
+  assert.equal(loaded.version, 'v24');
+  assert.equal(loaded.fleets[0].units.ship, 4);
+  assert.equal(loaded.reserveUnits.infantry, 12);
+  assert.deepEqual(loaded.missions, []);
+  assert.ok(loaded.anomalies.length >= 3);
+  const damaged = JSON.parse(JSON.stringify(loaded));
+  damaged.missions = [
+    { id:5, type:'attack', targetId:'chulak', sourceId:'home', fleetId:1, phase:'outbound',
+      units:{ ship:2, infantry:-3 }, travelSec:300, totalSec:300, remainingSec:120 },
+    { id:6, type:'nesmysl', targetId:'chulak' },
+    { id:7, type:'attack', targetId:'neexistuje' }
+  ];
+  damaged.missionHistory = [{ title:'x'.repeat(200), text:'y' }, 'nesmysl'];
+  const fixed = Core.normalizeState(config, damaged, T0);
+  assert.equal(fixed.missions.length, 1);
+  assert.equal(fixed.missions[0].units.ship, 2);
+  assert.equal(fixed.missions[0].units.infantry, 0);
+  assert.equal(fixed.missionHistory.length, 1);
+  assert.ok(fixed.missionHistory[0].title.length <= 90);
+});
+
+test('v24 UI: tick nepřekresluje celou obrazovku (problikávání)', () => {
+  const fs = require('node:fs');
+  const ui = fs.readFileSync(require('node:path').join(__dirname, '..', 'public', 'game.js'), 'utf8');
+  const css = fs.readFileSync(require('node:path').join(__dirname, '..', 'public', 'style.css'), 'utf8');
+  assert.ok(!ui.includes('saveCounter % 5'), 'žádný periodický full re-render');
+  assert.ok(ui.includes('updateLive()'), 'cílené aktualizace odpočtů');
+  assert.ok(ui.includes('uiSignature()'), 'překreslení jen při změně struktury');
+  assert.ok(ui.includes('renderTab(true)'), 'zachování scrollu při překreslení');
+  assert.ok(!css.includes('.card{border-radius:20px;box-shadow:0 12px 32px rgba(0,0,0,.32);animation:fadein'),
+    'karty nemají fade-in animaci při každém překreslení');
+  assert.ok(!css.includes('.tab-content{animation:fadein'), 'záložka nemá fade-in animaci');
 });

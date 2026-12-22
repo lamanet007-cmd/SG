@@ -1,7 +1,7 @@
 # Stellar Command – Velení SGC
 
 Česká browserová strategická hra ve světě Hvězdné brány, inspirovaná SGWG
-(Stargate Webgame) a přizpůsobená na mobil. Aktuální verze **23**.
+(Stargate Webgame) a přizpůsobená na mobil. Aktuální verze **24**.
 
 ## Spuštění
 - Node.js 18 nebo novější
@@ -87,6 +87,25 @@
   v diplomacii a její síla tím roste.
 - **Save:** nový klíč v23, migrace z v21/v22 (i starších) zachová postup
   a starý výzkum převede do stromu včetně doplnění předpokladů.
+
+## Verze 24 – expedice a flotilní mise
+- **Čas letu:** útok, průzkum i kolonizace letí podle vzdálenosti na mapě
+  (jiná galaxie déle), hyperpohon, velitel a rasa let zrychlují. Před vysláním
+  je vidět čas letu a palivo. Jednotky na misi nebrání domov, přeživší se
+  vrací; flotilu lze cestou odvolat (palivo se nevrací).
+- **Expedice:** na mapě se objevují anomálie s rizikem a možnou kořistí
+  (suroviny, fragmenty, výzkumný bonus, ztracené lodě, hrdina XP), ale i
+  piráty a pastmi. Počet lodí a hrdina se volí v Armádě → Mise.
+- **Radar a posila:** AI útoky mají čas letu a radar varuje předem; senzory
+  úroveň 2 odhalí sílu cizí flotily. Posila přesune flotilu na vlastní
+  planetu jako posádku. AI kolonizuje a dobývá také s časem letu.
+- **Historie misí** v Armádě: zprávy z expedic, průzkumů, útoků,
+  kolonizací a obrany. Mise běží i po zavření hry.
+- **Oprava problikávání:** tick už nepřekresluje celou obrazovku každých
+  5 sekund; aktualizují se jen odpočty, progress bary a suroviny, scroll
+  a focus zůstávají na místě.
+- **Save:** nový klíč v24, migrace z v23 i starších zachová postup;
+  mise, anomálie a historie se inicializují.
 
 ## Nasazení
 Projekt je připraven pro Render jako Node web service (`render.yaml`, free plan).

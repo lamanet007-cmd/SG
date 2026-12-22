@@ -63,11 +63,11 @@ footer{display:flex;justify-content:space-between;align-items:center;gap:10px;
 
 /* v21 design: vizuální planety, hrdinové, pilulky, vztahy, graf ceny */
 body{background:radial-gradient(900px 500px at 50% -120px,#1d3a66 0,var(--bg) 55%)}
-header{position:sticky;top:0;z-index:15;background:rgba(11,18,32,.92);backdrop-filter:blur(8px);
+header{position:sticky;top:0;z-index:15;background:rgba(11,18,32,.97);
   padding:10px 0 8px;margin:-14px -4px 0}
 #resources-bar{border-radius:999px;gap:6px;padding:8px 10px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
 #resources-bar span{border:1px solid var(--border);border-radius:999px;padding:4px 10px;background:var(--surface2);font-size:13px}
-.card{border-radius:20px;box-shadow:0 12px 32px rgba(0,0,0,.32);animation:fadein .25s ease}
+.card{border-radius:20px;box-shadow:0 12px 32px rgba(0,0,0,.32)}
 @keyframes fadein{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 button{transition:transform .12s ease,background .12s ease}
 button.primary{box-shadow:0 8px 20px rgba(56,189,248,.25)}
@@ -110,11 +110,9 @@ body{
     radial-gradient(1px 1px at 92% 58%, rgba(255,255,255,.55), transparent 60%),
     radial-gradient(1.5px 1.5px at 8% 78%, rgba(255,255,255,.4), transparent 60%),
     radial-gradient(900px 520px at 50% -140px, #1d3a66 0, var(--bg) 58%);
-  background-attachment:fixed;
 }
 .card{background:linear-gradient(160deg, rgba(38,58,96,.92), rgba(17,28,50,.96));
-  border-color:rgba(125,160,220,.35);backdrop-filter:blur(6px)}
-.tab-content{animation:fadein .22s ease}
+  border-color:rgba(125,160,220,.35)}
 .icon,.inline-icon,.tile-icon,.nav-icon{color:var(--accent);flex:none}
 .inline-icon{width:22px;height:22px;vertical-align:-5px;margin-right:8px}
 .tile-icon{width:30px;height:30px;display:block;margin-bottom:6px}
@@ -138,8 +136,8 @@ body{
     radial-gradient(circle at 36% 30%, rgba(255,255,255,.85), transparent 34%),
     radial-gradient(circle at 50% 55%, var(--accent), #0369a1 58%, #082f49 82%);
   opacity:.9;animation:gate-pool 3.2s ease-in-out infinite}
-@keyframes gate-pool{0%,100%{filter:brightness(.92);transform:scale(.992)}
-  50%{filter:brightness(1.14);transform:scale(1.008)}}
+@keyframes gate-pool{0%,100%{opacity:.82;transform:scale(.992)}
+  50%{opacity:.98;transform:scale(1.008)}}
 .chevron{position:absolute;left:calc(50% - 7px);top:calc(50% - 7px);width:14px;height:14px;
   background:#f59e0b;clip-path:polygon(50% 0,100% 100%,50% 72%,0 100%);
   filter:drop-shadow(0 0 6px rgba(245,158,11,.9));animation:chevron-glow 2.8s ease-in-out infinite}
@@ -209,3 +207,11 @@ body{
 .locked-text{color:#facc15;font-size:13px;font-weight:600}
 .queue-line{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:8px 0;font-size:14px}
 .queue-line button{min-height:44px;flex:none}
+
+/* ===== v24 mise, radar, expedice ===== */
+.mission-line{border-top:1px solid var(--border);padding:8px 0}
+.radar-warn{border-color:rgba(248,113,113,.7)}
+.map-mission-line{stroke-width:.7;stroke-dasharray:2 1.2;opacity:.9}
+.map-mission-dot{stroke:#fff;stroke-width:.5;cursor:pointer}
+.map-anomaly{cursor:pointer}
+.map-anomaly text{fill:#fde68a;font-size:5px;font-weight:800;text-anchor:middle;paint-order:stroke;stroke:rgba(3,8,20,.9);stroke-width:.8px}
