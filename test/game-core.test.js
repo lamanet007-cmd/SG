@@ -233,7 +233,7 @@ test('migrace v19 → v25 zachová postup a nabídne výběr rasy', () => {
     techFragments: 9, battleLogs: [], anomalies: [{ id: 2 }]
   };
   const s = Core.normalizeState(config, old, T0);
-  assert.equal(s.version, 'v26');
+  assert.equal(s.version, 'v27');
   assert.equal(s.needsRaceChoice, true);
   assert.equal(s.resources.naquadah, 3000);
   assert.equal(s.research.weapons.level, 2);
@@ -433,7 +433,7 @@ test('v25 migrace v20 → v25 zachová postup, přidá hrdiny/vztahy/trh', () =>
   delete v20.heroes; delete v20.market;
   v20.aiFactions.forEach(f => { f.relation = 75; delete f.status; });
   const s = Core.normalizeState(config, JSON.parse(JSON.stringify(v20)), T0);
-  assert.equal(s.version, 'v26');
+  assert.equal(s.version, 'v27');
   assert.equal(s.raceId, 'earth');
   assert.equal(s.planets.find(p => p.id === 'abydos').status, 'owned');
   assert.equal(s.heroes.length, 2);
@@ -598,7 +598,7 @@ test('v23 migrace starého výzkumu do stromu bez ztráty bonusů', () => {
   };
   delete saved.researchQueue;
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v26');
+  assert.equal(loaded.version, 'v27');
   assert.equal(loaded.research.weapons.level, 3);
   assert.equal(loaded.research.shields.level, 2);
   assert.equal(loaded.research.hyperdrive.level, 2);
@@ -771,7 +771,7 @@ test('v25 migrace v23 → v25 bez ztráty jednotek, poškozené mise se normaliz
   delete saved.missions; delete saved.missionHistory; delete saved.aiMissions;
   saved.anomalies = [{ id:2, name:'Stará', rewardType:'naquadah', rewardValue:500 }];
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v26');
+  assert.equal(loaded.version, 'v27');
   assert.equal(loaded.fleets[0].units.ship, 4);
   assert.equal(loaded.reserveUnits.infantry, 12);
   assert.deepEqual(loaded.missions, []);
@@ -982,7 +982,7 @@ test('v25 migrace v24 → v25: postup, letící mise bez prodloužení, poškoze
   saved.version = 'v24';
   delete saved.doctrine; delete saved.scientists; delete saved.projects; delete saved.reverseDiscounts;
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v26');
+  assert.equal(loaded.version, 'v27');
   assert.equal(loaded.fleets[0].units.ship, 4);
   assert.equal(loaded.techFragments, 12);
   assert.equal(loaded.research.weapons.level, 2);
@@ -1239,7 +1239,7 @@ test('v26 migrace v25 → v26 bez ztráty postupu, poškozená kampaň se normal
   saved.version = 'v25';
   delete saved.campaign;
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v26');
+  assert.equal(loaded.version, 'v27');
   assert.equal(loaded.fleets[0].units.ship, 3);
   assert.equal(loaded.techFragments, 9);
   assert.equal(loaded.campaign.atlantis.unlocked, false);
@@ -1301,4 +1301,334 @@ test('v26 offline doběhnutí kampaně bez duplicit', () => {
   const missionsBefore = s.missionHistory.length;
   Core.tick(s, s.lastTickAt, () => 0.5);
   assert.equal(s.missionHistory.length, missionsBefore);
+});
+
+/* ---------- v27 stavby do hloubky + žebříček ras ---------- */
+test('v27 specializace planety: první zdarma, bonus a postih, změna za cenu a cooldown', () => {
+  const s = fresh('earth');
+  const home = s.planets.find(p => p.id === 'home');
+  const prodBefore = Core.productionPerMinute(s).naquadah;
+  const resBefore = { ...s.resources };
+  assert.equal(Core.setPlanetSpecialization(s, 'home', 'mining').ok, true);
+  assert.equal(s.resources.naquadah, resBefore.naquadah); // první volba zdarma
+  assert.ok(Core.productionPerMinute(s).naquadah > prodBefore * 1.15); // těžební +25 %
+  const scienceMining = Core.sciencePerMinute(s);
+  assert.equal(Core.setPlanetSpecialization(s, 'home', 'research').ok, false); // cooldown
+  home.specCooldownSec = 0;
+  const naq = s.resources.naquadah;
+  assert.equal(Core.setPlanetSpecialization(s, 'home', 'research').ok, true);
+  assert.equal(s.resources.naquadah, naq - Core.SPEC_CHANGE_COST.naquadah);
+  assert.ok(Core.sciencePerMinute(s) > scienceMining); // výzkumná laboratoře +30 %
+  assert.ok(Core.productionPerMinute(s).naquadah < prodBefore); // postih produkce
+  assert.equal(Core.setPlanetSpecialization(s, 'abydos', 'mining').ok, false); // není tvoje
+});
+
+test('v27 vojenská a obchodní specializace se počítají do výroby, obrany a obchodu', () => {
+  const s = fresh('earth');
+  const home = s.planets.find(p => p.id === 'home');
+  const defBefore = Core.defensePower(s, home);
+  Core.setPlanetSpecialization(s, 'home', 'military');
+  assert.ok(Core.defensePower(s, home) > defBefore);
+  assert.ok(Core.militarySpecBonus(s) > 0);
+  const plain = fresh('earth');
+  Core.recruitUnit(plain, 'infantry', 10);
+  Core.recruitUnit(s, 'infantry', 10);
+  assert.ok(s.unitQueue[0].remainingSec < plain.unitQueue[0].remainingSec);
+  home.specCooldownSec = 0;
+  Core.setPlanetSpecialization(s, 'home', 'trade');
+  assert.ok(Core.tradeSpecBonus(s) > 0);
+  const f = s.aiFactions[0]; f.status = 'trade'; f.relation = 50;
+  const incomeTrade = Core.tradeRouteIncome(s);
+  home.spec = null;
+  assert.ok(incomeTrade > Core.tradeRouteIncome(s));
+});
+
+test('v27 pole pro budovy blokují stavbu, elektrárna je výjimka, bourání uvolní pole', () => {
+  const s = fresh('earth');
+  const home = s.planets.find(p => p.id === 'home');
+  s.resources.naquadah = 100000; s.resources.trinium = 100000;
+  home.buildings.mineNaquadah = 30; // hluboko přes limit
+  const fields = Core.planetFields(home);
+  assert.equal(fields.free, 0);
+  assert.equal(fields.overLimit, true);
+  const blocked = Core.startBuilding(s, 'home', 'housing', T0);
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.reason, /pole/);
+  assert.equal(Core.startBuilding(s, 'home', 'powerPlant', T0).ok, true); // žádný soft-lock
+  const demolished = Core.demolishBuilding(s, 'home', 'mineNaquadah');
+  assert.equal(demolished.ok, true);
+  assert.equal(demolished.freedFields, 1);
+  assert.ok(demolished.refund.naquadah > 0);
+});
+
+test('v27 energie: deficit skutečně snižuje produkci planety', () => {
+  const s = fresh('earth');
+  const home = s.planets.find(p => p.id === 'home');
+  const prodBefore = Core.productionPerMinute(s).naquadah;
+  home.buildings.researchLab = 10; home.buildings.shipyard = 10; // spotřeba >> dodávka
+  const e = Core.planetEnergy(home);
+  assert.equal(e.deficit, true);
+  assert.ok(e.factor < 0.6);
+  assert.ok(Core.productionPerMinute(s).naquadah < prodBefore);
+  const breakdown = Core.planetProductionBreakdown(s, 'home');
+  assert.ok(breakdown.factors.energy < 1);
+  home.buildings.powerPlant = 20;
+  assert.equal(Core.planetEnergy(home).deficit, false);
+  assert.ok(Core.productionPerMinute(s).naquadah >= prodBefore);
+});
+
+test('v27 sklady: strop, přebytek produkce propadá, zásoba nad stropem se nemaže', () => {
+  const s = fresh('earth');
+  const cap = Core.storageCapacity(s);
+  assert.equal(cap.naquadah, 6000);
+  s.resources.naquadah = cap.naquadah - 10;
+  Core.tick(s, T0 + 3600 * 1000, () => 0.99);
+  assert.ok(s.resources.naquadah <= cap.naquadah);
+  assert.equal(Core.storageStatus(s).naquadah.almostFull, true);
+  s.resources.naquadah = 50000; // nad stropem po migraci
+  Core.tick(s, T0 + 7200 * 1000, () => 0.99);
+  assert.ok(s.resources.naquadah >= 49000); // nesmazáno, jen nepřibývá
+  const home = s.planets.find(p => p.id === 'home');
+  home.buildings.warehouse = 2;
+  assert.equal(Core.storageCapacity(s).naquadah, 6000 + 8000);
+  Core.setPlanetSpecialization(s, 'home', 'trade');
+  assert.equal(Core.storageCapacity(s).naquadah, 6000 + 12000); // obchodní +50 %
+});
+
+test('v27 šablony a hromadné vylepšení zařadí stavby podle polí, energie a surovin', () => {
+  const s = fresh('earth');
+  s.resources.naquadah = 100000; s.resources.trinium = 100000;
+  const r = Core.applyBuildingTemplate(s, 'home', 'research', T0);
+  assert.equal(r.ok, true);
+  assert.ok(r.queued.length >= 1 && r.queued.length <= 3);
+  const home = s.planets.find(p => p.id === 'home');
+  assert.equal(home.buildQueue.length, r.queued.length);
+  const queues = Core.allBuildQueues(s);
+  assert.equal(queues.length, Core.playerPlanets(s).length);
+  assert.ok(queues[0].queue.length >= 1);
+  const s2 = fresh('earth');
+  s2.resources.naquadah = 100000; s2.resources.trinium = 100000;
+  const bulk = Core.upgradeAllBuildings(s2, 'home', T0);
+  assert.equal(bulk.ok, true);
+  assert.ok(bulk.count >= 1 && bulk.count <= 3);
+  const poor = fresh('earth');
+  poor.resources.naquadah = 0; poor.resources.trinium = 0;
+  assert.equal(Core.upgradeAllBuildings(poor, 'home', T0).ok, false);
+});
+
+test('v27 bourání: náhrada, kritické budovy a rozpad/náhled další úrovně', () => {
+  const s = fresh('earth');
+  const home = s.planets.find(p => p.id === 'home');
+  assert.equal(Core.demolishBuilding(s, 'home', 'stargate').ok, false); // domovská brána
+  const naq = s.resources.naquadah;
+  const r = Core.demolishBuilding(s, 'home', 'barracks');
+  assert.equal(r.ok, true);
+  assert.equal(home.buildings.barracks, 0);
+  assert.ok(s.resources.naquadah > naq);
+  assert.equal(Core.demolishBuilding(s, 'home', 'barracks').ok, false); // už nestojí
+  const preview = Core.buildingUpgradePreview(s, 'home', 'mineNaquadah', T0);
+  assert.equal(preview.level, 1);
+  assert.equal(preview.nextLevel, 2);
+  assert.ok(preview.cost.naquadah > 0 && preview.fields === 1);
+  const breakdown = Core.planetProductionBreakdown(s, 'home');
+  assert.ok(breakdown.naquadah > 0);
+  assert.ok(breakdown.factors.specialization === 1);
+});
+
+test('v27 unikátní budovy: štítový generátor, antický archiv, obranná platforma', () => {
+  const s = fresh('earth');
+  s.resources.naquadah = 100000; s.resources.trinium = 100000;
+  assert.equal(Core.startBuilding(s, 'home', 'shieldGenerator', T0).ok, false); // bez Atlantis
+  assert.equal(Core.startBuilding(s, 'home', 'ancientArchive', T0).ok, false);
+  assert.equal(Core.startBuilding(s, 'home', 'defensePlatform', T0).ok, false); // bez Štítů I
+  s.research.shields.level = 1;
+  const home = s.planets.find(p => p.id === 'home');
+  const defBefore = Core.defensePower(s, home);
+  assert.equal(Core.startBuilding(s, 'home', 'defensePlatform', T0).ok, true);
+  Core.tick(s, T0 + 300 * 1000, () => 0.99);
+  assert.equal(home.buildings.defensePlatform, 1);
+  assert.ok(Core.defensePower(s, home) >= defBefore + 100);
+  /* Atlantis odemčená kampaní */
+  s.campaign.atlantis.unlocked = true;
+  const atlantis = s.planets.find(p => p.id === 'atlantis');
+  atlantis.status = 'owned'; atlantis.ownerRaceId = 'earth';
+  const bonusBefore = Core.atlantisDefenseBonus(s);
+  assert.equal(Core.startBuilding(s, 'atlantis', 'shieldGenerator', T0).ok, true);
+  assert.equal(Core.startBuilding(s, 'home', 'shieldGenerator', T0).ok, false); // jen Atlantis
+  const scienceBefore = Core.sciencePerMinute(s);
+  assert.equal(Core.startBuilding(s, 'home', 'ancientArchive', T0).ok, true);
+  Core.tick(s, T0 + 900 * 1000, () => 0.99);
+  assert.equal(atlantis.buildings.shieldGenerator, 1);
+  assert.ok(Core.atlantisDefenseBonus(s) > bonusBefore);
+  assert.equal(home.buildings.ancientArchive, 1);
+  assert.ok(Core.sciencePerMinute(s) > scienceBefore);
+});
+
+test('v27 AI staví se specializací a respektuje pole a energii', () => {
+  const s = fresh('earth');
+  const faction = s.aiFactions.find(f => f.raceId === 'goauld');
+  const chulak = s.planets.find(p => p.id === 'chulak');
+  assert.equal(chulak.spec, 'military');
+  const powerBefore = faction.power;
+  const built = Core.aiBuildStep(s, faction, () => 0);
+  assert.ok(built && built.building);
+  assert.equal(faction.buildingsBuilt, 1);
+  assert.ok(faction.power > powerBefore);
+  /* Plná planeta: AI nic nepostaví kromě elektrárny, energie se nepřekročí hrubě. */
+  chulak.buildings.mineNaquadah = 40;
+  const built2 = Core.aiBuildStep(s, faction, () => 0);
+  assert.ok(!built2 || built2.building === 'powerPlant');
+});
+
+test('v27 migrace v26: přes-limit planety a zásoby nad stropem zůstanou, poškozený save se normalizuje', () => {
+  const s = fresh('earth');
+  const saved = JSON.parse(JSON.stringify(s));
+  saved.version = 'v26';
+  saved.resources.naquadah = 99999;
+  const home = saved.planets.find(p => p.id === 'home');
+  home.buildings.mineNaquadah = 25;
+  home.spec = 'nesmysl'; home.specCooldownSec = -5;
+  delete saved.rankingSnapshot;
+  const loaded = Core.normalizeState(config, saved, T0);
+  assert.equal(loaded.version, 'v27');
+  assert.equal(loaded.resources.naquadah, 99999);
+  const loadedHome = loaded.planets.find(p => p.id === 'home');
+  assert.equal(loadedHome.buildings.mineNaquadah, 25); // grandfathering, nic se nebourá
+  assert.equal(loadedHome.spec, null);
+  assert.equal(Core.planetFields(loadedHome).free, 0);
+  assert.ok(loaded.rankingSnapshot && loaded.rankingSnapshot.order.length === 16);
+  const again = Core.normalizeState(config, JSON.parse(JSON.stringify(loaded)), T0);
+  assert.equal(again.resources.naquadah, 99999);
+  assert.equal(Core.playerPlanets(again).length, Core.playerPlanets(loaded).length);
+});
+
+test('v27 offline doběhnutí staveb bez duplicit', () => {
+  const s = fresh('earth');
+  s.resources.naquadah = 100000; s.resources.trinium = 100000;
+  assert.equal(Core.applyBuildingTemplate(s, 'home', 'mining', T0).ok, true);
+  const queued = s.planets.find(p => p.id === 'home').buildQueue.length;
+  Core.tick(s, T0 + 8 * 3600 * 1000, () => 0.99);
+  const home = s.planets.find(p => p.id === 'home');
+  assert.equal(home.buildQueue.length, 0);
+  const levels = Core.BUILDING_KEYS.reduce((sum,k) => sum + (home.buildings[k] || 0), 0);
+  Core.tick(s, T0 + 9 * 3600 * 1000, () => 0.99);
+  assert.equal(Core.BUILDING_KEYS.reduce((sum,k) => sum + (home.buildings[k] || 0), 0), levels);
+  assert.ok(queued >= 1);
+});
+
+test('v27 žebříček ras: 16 ras, skóre, řazení podle kategorií a trend', () => {
+  const s = fresh('earth');
+  const ranking = Core.raceRanking(s, 'score');
+  assert.equal(ranking.rows.length, 16);
+  assert.equal(ranking.total, 16);
+  for (let i = 1; i < ranking.rows.length; i++)
+    assert.ok(ranking.rows[i - 1].score >= ranking.rows[i].score);
+  const player = ranking.rows.find(r => r.isPlayer);
+  assert.equal(player.raceId, 'earth');
+  assert.equal(ranking.playerRank, player.scoreRank);
+  assert.equal(ranking.leader.raceId, ranking.rows[0].raceId);
+  assert.ok(player.components.planets > 0 && player.score > 0);
+  ['planets','army','research','economy'].forEach(sortBy => {
+    const sorted = Core.raceRanking(s, sortBy);
+    assert.equal(sorted.rows.length, 16);
+    assert.equal(sorted.rows[0].rank, 1);
+    assert.ok(sorted.rows.every(r => r.scoreRank >= 1 && r.scoreRank <= 16));
+  });
+  const byResearch = Core.raceRanking(s, 'research');
+  for (let i = 1; i < byResearch.rows.length; i++)
+    assert.ok(byResearch.rows[i - 1].research >= byResearch.rows[i].research);
+  /* Trend: snapshot s hráčem na konci, pak posílení hráče. */
+  s.rankingSnapshot = { order: ranking.rows.map(r => r.raceId).filter(id => id !== 'earth').concat(['earth']), ageSec: 0 };
+  s.resources.naquadah = 500000;
+  const after = Core.raceRanking(s, 'score');
+  const playerAfter = after.rows.find(r => r.isPlayer);
+  assert.equal(playerAfter.previousRank, 16);
+  assert.ok(playerAfter.trend > 0);
+});
+
+test('v27 vznik nové rasy: odtržení od AI, AI řízení, žebříček a diplomacie', () => {
+  const s = fresh('earth');
+  /* Goa'uldi drží Chulak; přidej jim druhou planetu, aby se frakce mohla odtrhnout. */
+  const dakara = s.planets.find(p => p.id === 'dakara');
+  dakara.status = 'ai'; dakara.ownerRaceId = 'goauld';
+  const r = Core.spawnNewRace(s, { planetId:'chulak', kind:'split', originRaceId:'goauld' }, () => 0.5);
+  assert.equal(r.ok, true);
+  assert.equal(s.newRaces.length, 1);
+  assert.match(r.race.name, /Jaffové|Tok'ra/);
+  assert.ok(r.race.color);
+  const chulak = s.planets.find(p => p.id === 'chulak');
+  assert.equal(chulak.status, 'ai');
+  assert.equal(chulak.ownerRaceId, r.race.id);
+  const faction = s.aiFactions.find(f => f.raceId === r.race.id);
+  assert.ok(faction && faction.isNewRace);
+  assert.ok(s.messages.some(m => m.title.includes('Nová rasa')));
+  const ranking = Core.raceRanking(s, 'score');
+  assert.equal(ranking.total, 17);
+  assert.ok(ranking.rows.some(row => row.raceId === r.race.id));
+  /* AI nové rasy skutečně hraje: staví a výzkum/power roste přes tick. */
+  const powerBefore = faction.power;
+  Core.tick(s, T0 + 3600 * 1000, () => 0.42);
+  assert.ok(faction.power >= powerBefore || faction.buildingsBuilt > 0 ||
+    Core.aiResearchTotal(faction) > 3);
+  /* Podpora a potlačení s důsledky. */
+  const rel = faction.relation;
+  assert.equal(Core.supportNewRace(s, r.race.id, 'recognize').ok, true);
+  assert.ok(faction.relation > rel);
+  s.resources.naquadah = 10000; s.resources.trinium = 10000;
+  assert.equal(Core.supportNewRace(s, r.race.id, 'gift').ok, true);
+  assert.equal(Core.supportNewRace(s, r.race.id, 'alliance').ok, true);
+  assert.equal(faction.status, 'alliance');
+  assert.ok(Core.tradeRoutes(s).some(route => route.raceId === r.race.id));
+  assert.equal(Core.supportNewRace(s, r.race.id, 'suppress').ok, true);
+  assert.equal(faction.status, 'war');
+  assert.equal(Core.supportNewRace(s, 'goauld', 'recognize').ok, false); // jen nové rasy
+});
+
+test('v27 vlastní kolonie: jen po varování, zásah odvrátí, domov a Atlantis nikdy', () => {
+  const s = fresh('earth');
+  const abydos = s.planets.find(p => p.id === 'abydos');
+  abydos.status = 'owned'; abydos.ownerRaceId = 'earth';
+  assert.equal(Core.spawnNewRace(s, { planetId:'abydos', kind:'secession' }, () => 0.5).ok, false);
+  assert.equal(Core.spawnNewRace(s, { planetId:'home', kind:'secession', fromWarning:true }, () => 0.5).ok, false);
+  const atlantis = s.planets.find(p => p.id === 'atlantis');
+  atlantis.status = 'owned'; atlantis.ownerRaceId = 'earth';
+  assert.equal(Core.spawnNewRace(s, { planetId:'atlantis', kind:'secession', fromWarning:true }, () => 0.5).ok, false);
+  /* Varování a zásah. */
+  s.pendingSecession = { planetId:'abydos', remainingSec:1800, reason:'nízká morálka' };
+  s.resources.naquadah = 10000; s.resources.trinium = 10000;
+  assert.equal(Core.interveneSecession(s, 'autonomy').ok, true);
+  assert.equal(s.pendingSecession, null);
+  assert.equal(abydos.status, 'owned');
+  /* Bez zásahu po varování kolonie vyhlásí nezávislost. */
+  s.pendingSecession = { planetId:'abydos', remainingSec:10, reason:'nízká morálka' };
+  Core.tick(s, T0 + 60 * 1000, () => 0.99);
+  assert.equal(abydos.status, 'ai');
+  assert.equal(s.newRaces.length, 1);
+  assert.equal(s.newRaces[0].kind, 'secession');
+});
+
+test('v27 strop nových ras, cooldown a migrace bez duplicit', () => {
+  const s = fresh('earth');
+  const neutrals = s.planets.filter(p => p.status === 'neutral');
+  let spawned = 0;
+  neutrals.forEach(p => {
+    const r = Core.spawnNewRace(s, { planetId:p.id, kind:'expedition', originRaceId:'earth' }, () => 0.5);
+    if (r.ok) spawned++;
+  });
+  assert.equal(spawned, Core.NEW_RACE_MAX);
+  assert.equal(s.newRaces.length, Core.NEW_RACE_MAX);
+  assert.ok(s.newRaceCooldownSec > 0);
+  const loaded = Core.normalizeState(config, JSON.parse(JSON.stringify(s)), T0);
+  assert.equal(loaded.newRaces.length, Core.NEW_RACE_MAX);
+  assert.equal(new Set(loaded.newRaces.map(r => r.id)).size, Core.NEW_RACE_MAX);
+  assert.equal(Core.raceRanking(loaded, 'score').total, 16 + Core.NEW_RACE_MAX);
+  Core.tick(loaded, T0 + 8 * 3600 * 1000, () => 0);
+  assert.equal(loaded.newRaces.length, Core.NEW_RACE_MAX); // offline bez duplicit nad strop
+  /* Migrace v26: na začátku žádné nové rasy. */
+  const old = fresh('earth');
+  const saved = JSON.parse(JSON.stringify(old));
+  saved.version = 'v26'; delete saved.newRaces; delete saved.pendingSecession;
+  const migrated = Core.normalizeState(config, saved, T0);
+  assert.deepEqual(migrated.newRaces, []);
+  assert.equal(Core.raceRanking(migrated, 'score').total, 16);
 });

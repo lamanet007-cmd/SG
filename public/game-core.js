@@ -1,5 +1,5 @@
 'use strict';
-/* Stellar Command v26 – čisté herní jádro (prohlížeč i Node testy).
+/* Stellar Command v27 – čisté herní jádro (prohlížeč i Node testy).
    AI běží offline v prohlížeči, žádný server ani placené API. */
 (function (root, factory) {
   const api = factory();
@@ -7,9 +7,9 @@
   if (root) root.GameCore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
 
-  const VERSION = 'v26';
+  const VERSION = 'v27';
   const UNIT_KEYS = ['infantry', 'universal', 'ship', 'capital'];
-  const BUILDING_KEYS = ['mineNaquadah', 'mineTrinium', 'powerPlant', 'housing', 'barracks', 'shipyard', 'researchLab', 'stargate', 'zpmReactor'];
+  const BUILDING_KEYS = ['mineNaquadah', 'mineTrinium', 'powerPlant', 'housing', 'barracks', 'shipyard', 'researchLab', 'stargate', 'zpmReactor', 'warehouse', 'shieldGenerator', 'ancientArchive', 'defensePlatform'];
   const LEGACY_RESEARCH_KEYS = ['weapons', 'shields', 'hyperdrive', 'urbanization', 'mining'];
   const OFFLINE_CAP_SEC = 8 * 3600;      // strop offline produkce
   const AI_OFFLINE_CAP_SEC = 3600;       // strop dopočítaných AI tahů
@@ -69,16 +69,41 @@
   };
 
   const BUILDINGS = {
-    mineNaquadah:{ name:'Důl na Naquadah', desc:'+2 Naquadahu/min za úroveň', costN:60,  costT:20,  timeSec:45 },
-    mineTrinium: { name:'Důl na Trinium',  desc:'+1,2 Trinia/min za úroveň',  costN:80,  costT:40,  timeSec:45 },
-    powerPlant:  { name:'Elektrárna',      desc:'+20 kapacity energie za úroveň', costN:50, costT:30, timeSec:40 },
-    housing:     { name:'Bydlení',         desc:'+20 tis. kapacity obyvatel za úroveň', costN:70, costT:30, timeSec:50 },
-    barracks:    { name:'Kasárny',         desc:'+40 míst pro pěchotu za úroveň', costN:150, costT:80, timeSec:90 },
-    shipyard:    { name:'Loděnice',        desc:'+15 míst pro stroje a lodě za úroveň', costN:220, costT:140, timeSec:120 },
-    researchLab: { name:'Výzkumná laboratoř', desc:'Umožní a zlevní výzkum', costN:300, costT:150, timeSec:120 },
-    stargate:    { name:'Hvězdná brána',   desc:'+10 % produkce planety za úroveň', costN:400, costT:250, timeSec:180 },
-    zpmReactor:  { name:'ZPM reaktor',     desc:'+60 energie a +5 % produkce planety za úroveň (odemkne výzkum ZPM reaktor)', costN:800, costT:500, timeSec:300, requiresTech:'zpm' }
+    mineNaquadah:{ name:'Důl na Naquadah', desc:'+2 Naquadahu/min za úroveň', costN:60,  costT:20,  timeSec:45, fields:1, energyUse:4 },
+    mineTrinium: { name:'Důl na Trinium',  desc:'+1,2 Trinia/min za úroveň',  costN:80,  costT:40,  timeSec:45, fields:1, energyUse:4 },
+    powerPlant:  { name:'Elektrárna',      desc:'+20 energie planety a kapacity za úroveň (lze stavět i na plné planetě)', costN:50, costT:30, timeSec:40, fields:1, energyUse:0, energySupply:20 },
+    housing:     { name:'Bydlení',         desc:'+20 tis. kapacity obyvatel za úroveň', costN:70, costT:30, timeSec:50, fields:1, energyUse:2 },
+    barracks:    { name:'Kasárny',         desc:'+40 míst pro pěchotu za úroveň', costN:150, costT:80, timeSec:90, fields:2, energyUse:3 },
+    shipyard:    { name:'Loděnice',        desc:'+15 míst pro stroje a lodě za úroveň', costN:220, costT:140, timeSec:120, fields:2, energyUse:5 },
+    researchLab: { name:'Výzkumná laboratoř', desc:'Umožní a zlevní výzkum, 10 vědců za úroveň', costN:300, costT:150, timeSec:120, fields:2, energyUse:6 },
+    stargate:    { name:'Hvězdná brána',   desc:'+10 % produkce planety za úroveň', costN:400, costT:250, timeSec:180, fields:2, energyUse:4 },
+    zpmReactor:  { name:'ZPM reaktor',     desc:'+60 energie a +5 % produkce planety za úroveň (odemkne výzkum ZPM reaktor)', costN:800, costT:500, timeSec:300, fields:2, energyUse:0, energySupply:60, requiresTech:'zpm' },
+    warehouse:   { name:'Sklad',           desc:'+4 000 Naq a +2 500 Tri kapacity skladu za úroveň (na obchodní planetě +50 %)', costN:120, costT:80, timeSec:60, fields:1, energyUse:1 },
+    shieldGenerator:{ name:'Štítový generátor', desc:'Jen Atlantis: obrana města +150 a štít účinnější za úroveň (max 3)', costN:700, costT:450, timeSec:300, fields:2, energyUse:8, maxLevel:3, unique:'atlantis' },
+    ancientArchive:{ name:'Antický archiv', desc:'Věda/min +12 % za úroveň, vyžaduje získanou Atlantis (max 3)', costN:650, costT:400, timeSec:300, fields:2, energyUse:3, maxLevel:3, unique:'archive' },
+    defensePlatform:{ name:'Obranná platforma', desc:'Obrana planety +120 za úroveň, vyžaduje Štíty I (max 5)', costN:450, costT:300, timeSec:240, fields:1, energyUse:4, maxLevel:5, requiresTech:'shields' }
   };
+
+  /* Specializace planet v27: bonus i postih, první volba zdarma. */
+  const PLANET_SPECS = {
+    mining:{ name:'Těžební', desc:'Produkce planety +25 %.', penalty:'Věda z planety −10 %, výroba jednotek pomalejší.', production:1.25, science:0.90 },
+    military:{ name:'Vojenská', desc:'Obrana planety +15 %, výroba jednotek rychlejší podle kasáren/loděnic.', penalty:'Produkce a věda planety −8 %.', production:0.92, science:0.92, defense:1.15 },
+    research:{ name:'Výzkumná', desc:'Laboratoře planety dávají o 30 % víc vědy a vědců.', penalty:'Produkce planety −8 %.', production:0.92, science:1.30 },
+    trade:{ name:'Obchodní', desc:'Obchodní trasy a ceny lepší, sklady planety +50 %.', penalty:'Produkce a věda planety −5 %.', production:0.95, science:0.95 }
+  };
+  const PLANET_SPEC_KEYS = Object.keys(PLANET_SPECS);
+  const SPEC_CHANGE_COST = { naquadah:400, trinium:250 };
+  const SPEC_COOLDOWN_SEC = 1800;
+  const BUILD_TEMPLATES = {
+    research:{ name:'Výzkumná planeta', spec:'research', priority:['powerPlant','researchLab','housing','warehouse','mineNaquadah','mineTrinium','ancientArchive','stargate'] },
+    mining:{ name:'Těžební planeta', spec:'mining', priority:['powerPlant','mineNaquadah','mineTrinium','warehouse','housing','stargate','researchLab'] },
+    military:{ name:'Vojenská planeta', spec:'military', priority:['powerPlant','barracks','shipyard','defensePlatform','housing','warehouse','mineNaquadah','mineTrinium'] }
+  };
+  function specForPlanetType(type) {
+    return { 'těžební':'mining', 'průmyslová':'mining', 'pouštní':'mining',
+      'vojenská':'military', 'výzkumná':'research', 'oceánská':'research',
+      'zemědělská':'trade', 'lesní':'trade', 'posvátná':'trade' }[type] || 'trade';
+  }
 
   const UNITS = {
     infantry: { name:'Pěchota',   attack:10,  defense:8,  hp:20,  costN:30,  costT:10,  timeSec:20,  upkeep:0.02, cap:'barracks' },
@@ -260,7 +285,20 @@
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
   function num(v, fallback) { const n = Number(v); return Number.isFinite(n) ? n : (fallback || 0); }
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
-  function raceById(id) { return RACES.find(r => r.id === id) || null; }
+  let dynamicRaces = [];
+  function registerNewRaces(state) {
+    dynamicRaces = state && Array.isArray(state.newRaces) ? state.newRaces : [];
+    return dynamicRaces;
+  }
+  function allRaces(state) {
+    const extra = state && Array.isArray(state.newRaces) ? state.newRaces : dynamicRaces;
+    return RACES.concat(extra.filter(r => !RACES.some(x => x.id === r.id)));
+  }
+  function raceById(id, state) {
+    return RACES.find(r => r.id === id) ||
+      (state && Array.isArray(state.newRaces) ? state.newRaces.find(r => r.id === id) : null) ||
+      dynamicRaces.find(r => r.id === id) || null;
+  }
   function dayKey(nowMs) { const d = new Date(nowMs || Date.now()); return d.getFullYear() + '-' + (d.getMonth()+1) + '-' + d.getDate(); }
 
   function defaultBuildings(home) {
@@ -279,7 +317,8 @@
       ownerRaceId: p.owner || null, scouted:false,
       buildings: defaultBuildings(p.id === 'home'), buildQueue:[], buildsToday:0, buildDay:'',
       garrison:{ infantry:0, universal:0, ship:0, capital:0 },
-      labSpec:null, labSpecCooldownSec:0
+      labSpec:null, labSpecCooldownSec:0,
+      spec: p.id === 'home' ? null : specForPlanetType(p.type), specCooldownSec:0
     }));
   }
 
@@ -301,7 +340,8 @@
       ],
       unitQueue:[], aiFactions:[], messages:[], pendingAttacks:[], battleLogs:[], heroes:[],
       missions:[], aiMissions:[], missionHistory:[], missionSeq:1, anomalySeq:1, scienceBankSec:0,
-      doctrine:null, doctrineCooldownSec:0, campaign:defaultCampaign(),
+      doctrine:null, doctrineCooldownSec:0, campaign:defaultCampaign(), rankingSnapshot:null,
+      newRaces:[], newRaceSeq:1, newRaceCooldownSec:2700, pendingSecession:null,
       scientists:{ military:4, economy:3, exploration:3 },
       projects:defaultProjects(), reverseDiscounts:{},
       market:{ priceTrinium:142, history:[{ naquadah:70, trinium:142 }] },
@@ -309,6 +349,7 @@
       ageSec:0, aiTimerSec:0, lastTickAt:now, createdAt:now, messageSeq:1
     };
     ensureAnomalies(state);
+    registerNewRaces(state);
     return state;
   }
 
@@ -319,7 +360,7 @@
       raceId:r.id, power: Math.round(150 + r.aggression * 350),
       relation: initialRelation(r), status: initialDiplomacy(r),
       research:{ military:0, economy:0, exploration:0 }, researchProgress:0,
-      doctrine: doctrineForRace(r)
+      doctrine: doctrineForRace(r), buildingsBuilt:0
     }));
   }
   function heroDef(raceId, role) {
@@ -349,6 +390,7 @@
     if (!state.aiFactions.length) initAiFactions(state);
     else state.aiFactions = state.aiFactions.filter(f => f.raceId !== raceId);
     initHeroes(state);
+    updateRankingSnapshot(state, true);
     state.morale = clamp(70 + race.morale, 10, 100);
     pushMessage(state, null, 'Velení převzato', 'Vedeš rasu ' + race.name + '. Ostatních 15 ras řídí AI – kolonizují, zbrojí a vyjednávají.', 'event');
     return { ok:true };
@@ -502,17 +544,17 @@
     return playerPlanets(state).reduce((s,pl) => s + (pl.buildings.researchLab || 0), 0);
   }
   function sciencePerMinute(state, branch) {
-    const labs = labLevels(state);
+    const labs = effectiveLabLevels(state);
     const planetBonus = playerPlanets(state).reduce((s,pl) =>
       s + ((pl.bonus && pl.bonus.research) ? (pl.bonus.research - 1) : 0), 0);
     const base = 4 + labs * 6;
     const total = base * race(state).research * (1 + heroBonuses(state).research)
-      * (1 + planetBonus) * (1 + techEffects(state).science);
+      * (1 + planetBonus) * (1 + techEffects(state).science) * (1 + archiveLevels(state) * 0.12);
     if (!branch) return Math.round(total * 10) / 10;
     return Math.round(total * branchScienceFactor(state, branch) * 10) / 10;
   }
   /* Vědci v25: laboratoře dávají vědce, hráč je rozdělí mezi větve. */
-  function scientistTotal(state) { return labLevels(state) * 10; }
+  function scientistTotal(state) { return Math.floor(effectiveLabLevels(state) * 10); }
   function scientistAllocation(state) {
     const a = (state && state.scientists) || {};
     return { military:Math.max(0, Math.floor(num(a.military))),
@@ -682,9 +724,28 @@
     const def = UNITS[key];
     return !!def && (!def.requiresTech || hasTech(state, def.requiresTech, 1));
   }
-  function isBuildingUnlocked(state, key) {
+  function isBuildingUnlocked(state, key, planet) {
     const def = BUILDINGS[key];
-    return !!def && (!def.requiresTech || hasTech(state, def.requiresTech, 1));
+    if (!def) return false;
+    if (def.requiresTech && !hasTech(state, def.requiresTech, 1)) return false;
+    const camp = state.campaign && state.campaign.atlantis;
+    if (def.unique === 'atlantis') return !!(camp && camp.unlocked && planet && planet.id === 'atlantis');
+    if (def.unique === 'archive') return !!(camp && camp.unlocked);
+    return true;
+  }
+  function buildingLockReason(state, key, planet) {
+    const def = BUILDINGS[key];
+    if (!def) return 'Neznámá budova.';
+    if (def.requiresTech && !hasTech(state, def.requiresTech, 1))
+      return 'Budova je zamčená. Nejdřív vyzkoumej ' + TECH_BY_ID[def.requiresTech].name + '.';
+    const camp = state.campaign && state.campaign.atlantis;
+    if (def.unique === 'atlantis' && !(camp && camp.unlocked))
+      return 'Štítový generátor vyžaduje získanou Atlantis (kampaň etapa I).';
+    if (def.unique === 'atlantis' && (!planet || planet.id !== 'atlantis'))
+      return 'Štítový generátor lze postavit jen na Atlantis.';
+    if (def.unique === 'archive' && !(camp && camp.unlocked))
+      return 'Antický archiv vyžaduje získanou Atlantis (kampaň etapa I).';
+    return null;
   }
   function aiResearchTotal(faction) {
     const r = (faction && faction.research) || {};
@@ -988,6 +1049,119 @@
     return { player, rows, ahead:rows.filter(r => r.aheadBy > 0).length };
   }
 
+
+  /* ---------- Stavby v27: specializace, pole, energie, sklady ---------- */
+  function planetSpec(planet) { return planet && PLANET_SPECS[planet.spec] ? planet.spec : null; }
+  function specFactor(planet, kind) {
+    const def = planet && PLANET_SPECS[planet.spec];
+    return def && def[kind] ? def[kind] : 1;
+  }
+  function buildingFields(key) { return (BUILDINGS[key] && BUILDINGS[key].fields) || 1; }
+  function planetFieldsUsed(planet, includeQueue) {
+    let used = BUILDING_KEYS.reduce((sum,k) => sum + (planet.buildings[k] || 0) * buildingFields(k), 0);
+    if (includeQueue !== false) (planet.buildQueue || []).forEach(q => { used += buildingFields(q.building); });
+    return used;
+  }
+  function planetFieldsBase(planet) {
+    const byType = { 'mateřská planeta':30, 'oceánská':26, 'průmyslová':28, 'vojenská':26,
+      'těžební':24, 'výzkumná':24, 'posvátná':22, 'zemědělská':24, 'lesní':20, 'pouštní':20 };
+    return (byType[planet.type] || 22) + Math.min(10, Math.floor(num(planet.population) / 10));
+  }
+  /* Grandfathering: planeta přes limit po migraci o nic nepřijde, jen nemůže dál stavět
+     (kromě elektrárny), dokud nezbourá nebo nevyroste obyvatelstvo. */
+  function planetFieldsCapacity(planet) {
+    return Math.max(planetFieldsBase(planet), planetFieldsUsed(planet, true));
+  }
+  function planetFields(planet) {
+    const used = planetFieldsUsed(planet, true);
+    const capacity = planetFieldsCapacity(planet);
+    return { used, capacity, free:Math.max(0, capacity - used), base:planetFieldsBase(planet),
+             overLimit: used > planetFieldsBase(planet) };
+  }
+  function planetEnergy(planet, extraBuilding) {
+    let supply = 10, use = 0;
+    BUILDING_KEYS.forEach(k => {
+      const lvl = (planet.buildings[k] || 0) + (extraBuilding === k ? 1 : 0);
+      supply += lvl * ((BUILDINGS[k] && BUILDINGS[k].energySupply) || 0);
+      use += lvl * ((BUILDINGS[k] && BUILDINGS[k].energyUse) || 0);
+    });
+    (planet.buildQueue || []).forEach(q => {
+      supply += (BUILDINGS[q.building] && BUILDINGS[q.building].energySupply) || 0;
+      use += (BUILDINGS[q.building] && BUILDINGS[q.building].energyUse) || 0;
+    });
+    const balance = supply - use;
+    const factor = use <= supply ? 1 : clamp(supply / Math.max(1, use), 0.35, 1);
+    return { supply, use, balance, factor, deficit: balance < 0 };
+  }
+  function storageCapacity(state) {
+    let naq = 6000, tri = 4000;
+    playerPlanets(state).forEach(p => {
+      const mult = planetSpec(p) === 'trade' ? 1.5 : 1;
+      naq += (p.buildings.warehouse || 0) * 4000 * mult;
+      tri += (p.buildings.warehouse || 0) * 2500 * mult;
+    });
+    return { naquadah:Math.round(naq), trinium:Math.round(tri) };
+  }
+  function storageStatus(state) {
+    const cap = storageCapacity(state);
+    const out = { capacity:cap };
+    ['naquadah','trinium'].forEach(k => {
+      out[k] = { amount:Math.floor(state.resources[k]), capacity:cap[k],
+        free:Math.max(0, cap[k] - Math.floor(state.resources[k])),
+        pct: cap[k] ? state.resources[k] / cap[k] : 1,
+        almostFull: state.resources[k] >= cap[k] * 0.9, full: state.resources[k] >= cap[k],
+        overCapacity: state.resources[k] > cap[k] };
+    });
+    out.warning = out.naquadah.almostFull || out.trinium.almostFull;
+    return out;
+  }
+  /* Přidání suroviny se stropem skladu; existující zásoba nad stropem se nemaže,
+     jen další přírůstek propadne. Záporná delta (žold) projde vždy. */
+  function addResourceCapped(state, key, delta) {
+    if (delta <= 0) { state.resources[key] = Math.max(0, state.resources[key] + delta); return delta; }
+    const cap = storageCapacity(state)[key];
+    const room = Math.max(0, cap - state.resources[key]);
+    const added = Math.min(delta, room);
+    state.resources[key] += added;
+    return added;
+  }
+  function setPlanetSpecialization(state, planetId, specId) {
+    const planet = state.planets.find(p => p.id === planetId);
+    if (!planet || (planet.status !== 'home' && planet.status !== 'owned'))
+      return { ok:false, reason:'Specializovat lze jen tvou planetu.' };
+    if (specId !== null && !PLANET_SPECS[specId]) return { ok:false, reason:'Neznámá specializace.' };
+    if ((planet.spec || null) === specId) return { ok:false, reason:'Tuto specializaci planeta už má.' };
+    if (num(planet.specCooldownSec) > 0)
+      return { ok:false, reason:'Specializaci lze znovu změnit za ' + Math.ceil(planet.specCooldownSec / 60) + ' min.' };
+    const first = !planet.spec;
+    if (!first) {
+      if (state.resources.naquadah < SPEC_CHANGE_COST.naquadah || state.resources.trinium < SPEC_CHANGE_COST.trinium)
+        return { ok:false, reason:'Změna specializace vyžaduje ' + SPEC_CHANGE_COST.naquadah + ' Naq a ' + SPEC_CHANGE_COST.trinium + ' Tri.' };
+      state.resources.naquadah -= SPEC_CHANGE_COST.naquadah;
+      state.resources.trinium -= SPEC_CHANGE_COST.trinium;
+    }
+    planet.spec = specId;
+    planet.specCooldownSec = SPEC_COOLDOWN_SEC;
+    return { ok:true, planetId, spec:specId, first, cost:first ? { naquadah:0, trinium:0 } : SPEC_CHANGE_COST };
+  }
+  function militarySpecBonus(state) {
+    const levels = playerPlanets(state).filter(p => planetSpec(p) === 'military')
+      .reduce((s,p) => s + (p.buildings.barracks || 0) + (p.buildings.shipyard || 0), 0);
+    return Math.min(0.30, levels * 0.04);
+  }
+  function tradeSpecBonus(state) {
+    const planets = playerPlanets(state).filter(p => planetSpec(p) === 'trade');
+    const warehouses = planets.reduce((s,p) => s + (p.buildings.warehouse || 0), 0);
+    return Math.min(0.30, planets.length * 0.06 + warehouses * 0.02);
+  }
+  function archiveLevels(state) {
+    return playerPlanets(state).reduce((s,p) => s + (p.buildings.ancientArchive || 0), 0);
+  }
+  function effectiveLabLevels(state) {
+    return playerPlanets(state).reduce((s,p) =>
+      s + (p.buildings.researchLab || 0) * specFactor(p, 'science') * planetEnergy(p).factor, 0);
+  }
+
   function productionPerMinute(state) {
     const r = race(state);
     const miningBonus = r.mining * (1 + techEffects(state).production);
@@ -996,8 +1170,9 @@
       const gate = 1 + (p.buildings.stargate || 0) * 0.1 + (p.buildings.zpmReactor || 0) * 0.05;
       const planetMining = (p.bonus && p.bonus.mining) || 1;
       const heroProd = 1 + heroBonuses(state, { planetId:p.id }).production;
-      naq += p.buildings.mineNaquadah * 2 * gate * planetMining * heroProd;
-      tri += p.buildings.mineTrinium * 1.2 * gate * planetMining * heroProd;
+      const specEnergy = specFactor(p, 'production') * planetEnergy(p).factor;
+      naq += p.buildings.mineNaquadah * 2 * gate * planetMining * heroProd * specEnergy;
+      tri += p.buildings.mineTrinium * 1.2 * gate * planetMining * heroProd * specEnergy;
     });
     const moraleFactor = 0.8 + state.morale / 250; // 70 morálky ≈ 1.08
     return { naquadah: naq * miningBonus * moraleFactor, trinium: tri * miningBonus * moraleFactor };
@@ -1046,7 +1221,8 @@
     const fx = techEffects(state);
     const techDef = 1 + fx.planetDefense + (planet && planet.status === 'home' ? fx.homeDefense : 0);
     const atlantisBonus = planet && planet.id === 'atlantis' ? atlantisDefenseBonus(state) : 0;
-    return Math.floor((base + fleetDef + reserveDef + garrisonDef) * (0.8 + state.morale / 250) * heroDef * techDef) + atlantisBonus;
+    const platform = planet ? (planet.buildings.defensePlatform || 0) * 120 : 0;
+    return Math.floor((base + fleetDef + reserveDef + garrisonDef) * (0.8 + state.morale / 250) * heroDef * techDef * specFactor(planet, 'defense')) + atlantisBonus + platform;
   }
   function hegemony(state) {
     const out = {};
@@ -1067,22 +1243,175 @@
              timeSec: Math.max(5, Math.round(def.timeSec * (1 + level * 0.7) / (1 + heroBonuses(state, { planetId:planet.id }).buildSpeed + techEffects(state).buildSpeed))) };
   }
 
-  function startBuilding(state, planetId, key, nowMs) {
+  function buildingBlockReason(state, planet, key, nowMs, opts) {
+    opts = opts || {};
+    const def = BUILDINGS[key];
+    if (!def) return 'Neznámá budova.';
+    const lock = buildingLockReason(state, key, planet);
+    if (lock) return lock;
+    const queuedSame = (planet.buildQueue || []).filter(q => q.building === key).length;
+    const level = (planet.buildings[key] || 0) + queuedSame;
+    if (def.maxLevel && level >= def.maxLevel) return def.name + ' je na maximální úrovni ' + def.maxLevel + '.';
+    const today = dayKey(nowMs);
+    const buildsToday = planet.buildDay === today ? planet.buildsToday : 0;
+    if (buildsToday >= DAILY_BUILD_LIMIT) return 'Denní limit staveb (' + DAILY_BUILD_LIMIT + ') na této planetě je vyčerpán.';
+    if (planet.buildQueue.length >= 3) return 'Fronta staveb je plná (max 3).';
+    /* Pole: elektrárna je výjimka, aby nikdy nevznikl soft-lock bez energie. */
+    if (key !== 'powerPlant') {
+      const fields = planetFields(planet);
+      if (fields.free < buildingFields(key))
+        return 'Planeta je plná: pole ' + fields.used + '/' + fields.capacity +
+          ' (budova potřebuje ' + buildingFields(key) + '). Zbouraj budovu, nebo nech vyrůst obyvatelstvo.';
+    }
+    if (opts.respectEnergy && key !== 'powerPlant' && key !== 'zpmReactor') {
+      const e = planetEnergy(planet, key);
+      if (e.use > e.supply * 1.2)
+        return 'Energie planety nestačí (' + e.supply + ' dodávka / ' + e.use + ' spotřeba). Nejdřív elektrárna.';
+    }
+    const cost = buildingCost(state, planet, key);
+    if (state.resources.naquadah < cost.naquadah || state.resources.trinium < cost.trinium)
+      return 'Nedostatek surovin: potřeba ' + cost.naquadah + ' Naq a ' + cost.trinium + ' Tri.';
+    return null;
+  }
+  function startBuilding(state, planetId, key, nowMs, opts) {
     const planet = state.planets.find(p => p.id === planetId);
     if (!planet || (planet.status !== 'home' && planet.status !== 'owned')) return { ok:false, reason:'Stavět lze jen na tvé planetě.' };
-    if (!BUILDINGS[key]) return { ok:false, reason:'Neznámá budova.' };
-    if (!isBuildingUnlocked(state, key))
-      return { ok:false, reason:'Budova je zamčená. Nejdřív vyzkoumej ' + TECH_BY_ID[BUILDINGS[key].requiresTech].name + '.' };
+    const reason = buildingBlockReason(state, planet, key, nowMs, opts);
+    if (reason) return { ok:false, reason };
     const today = dayKey(nowMs);
     if (planet.buildDay !== today) { planet.buildDay = today; planet.buildsToday = 0; }
-    if (planet.buildsToday >= DAILY_BUILD_LIMIT) return { ok:false, reason:'Denní limit staveb (' + DAILY_BUILD_LIMIT + ') na této planetě je vyčerpán.' };
-    if (planet.buildQueue.length >= 3) return { ok:false, reason:'Fronta staveb je plná (max 3).' };
     const cost = buildingCost(state, planet, key);
-    if (state.resources.naquadah < cost.naquadah || state.resources.trinium < cost.trinium) return { ok:false, reason:'Nedostatek surovin.' };
     state.resources.naquadah -= cost.naquadah; state.resources.trinium -= cost.trinium;
     planet.buildsToday++;
     planet.buildQueue.push({ building:key, remainingSec:cost.timeSec, totalSec:cost.timeSec });
     return { ok:true, cost };
+  }
+  function demolishBuilding(state, planetId, key) {
+    const planet = state.planets.find(p => p.id === planetId);
+    if (!planet || (planet.status !== 'home' && planet.status !== 'owned')) return { ok:false, reason:'Bourat lze jen na tvé planetě.' };
+    const def = BUILDINGS[key];
+    if (!def) return { ok:false, reason:'Neznámá budova.' };
+    const level = planet.buildings[key] || 0;
+    if (level < 1) return { ok:false, reason:def.name + ' na planetě ' + planet.name + ' nestojí.' };
+    if ((planet.buildQueue || []).some(q => q.building === key))
+      return { ok:false, reason:def.name + ' se právě staví – počkej na dokončení.' };
+    if (key === 'stargate' && planet.status === 'home' && level <= 1)
+      return { ok:false, reason:'Hvězdnou bránu na domovské planetě nelze zbourat.' };
+    if (key === 'housing' && planet.population > 20 && level <= 1)
+      return { ok:false, reason:'Poslední bydlení nelze zbourat, obyvatelé by neměli kde žít.' };
+    /* Náhrada 40 % ceny současné úrovně, strop skladu platí. */
+    const savedLevel = planet.buildings[key];
+    planet.buildings[key] = level - 1;
+    const levelCost = buildingCost(state, planet, key);
+    const refund = { naquadah:Math.floor(levelCost.naquadah * 0.4), trinium:Math.floor(levelCost.trinium * 0.4) };
+    const addedN = addResourceCapped(state, 'naquadah', refund.naquadah);
+    const addedT = addResourceCapped(state, 'trinium', refund.trinium);
+    if (key === 'researchLab') trimScientists(state);
+    return { ok:true, building:key, level:planet.buildings[key], freedFields:buildingFields(key),
+      refund, added:{ naquadah:Math.floor(addedN), trinium:Math.floor(addedT) } };
+  }
+  function applyBuildingTemplate(state, planetId, templateId, nowMs) {
+    const template = BUILD_TEMPLATES[templateId];
+    const planet = state.planets.find(p => p.id === planetId);
+    if (!template) return { ok:false, reason:'Neznámá šablona.' };
+    if (!planet || (planet.status !== 'home' && planet.status !== 'owned')) return { ok:false, reason:'Šablonu lze použít jen na tvé planetě.' };
+    const queued = [];
+    let lastReason = null;
+    let guard = 0;
+    while (planet.buildQueue.length < 3 && guard++ < 12) {
+      let progressed = false;
+      for (const key of template.priority) {
+        if (planet.buildQueue.length >= 3) break;
+        const r = startBuilding(state, planetId, key, nowMs, { respectEnergy:true });
+        if (r.ok) { queued.push(key); progressed = true; break; }
+        lastReason = r.reason;
+      }
+      if (!progressed) break;
+    }
+    if (!queued.length) return { ok:false, reason:lastReason || 'Šablona nemohla zařadit žádnou stavbu.', queued };
+    return { ok:true, template:templateId, queued,
+      text:'Šablona ' + template.name + ' na planetě ' + planet.name + ': zařazeno ' +
+        queued.map(k => BUILDINGS[k].name).join(', ') + '.' };
+  }
+  function upgradeAllBuildings(state, planetId, nowMs) {
+    const planets = planetId
+      ? playerPlanets(state).filter(p => p.id === planetId)
+      : playerPlanets(state);
+    if (!planets.length) return { ok:false, reason:'Planeta nebyla nalezena.', queued:[] };
+    const queued = [];
+    planets.forEach(planet => {
+      let guard = 0;
+      while (planet.buildQueue.length < 3 && guard++ < 12) {
+        const candidates = BUILDING_KEYS
+          .filter(k => !buildingBlockReason(state, planet, k, nowMs, { respectEnergy:true }))
+          .sort((a,b) => {
+            const ca = buildingCost(state, planet, a), cb = buildingCost(state, planet, b);
+            return (ca.naquadah + ca.trinium) - (cb.naquadah + cb.trinium);
+          });
+        if (!candidates.length) break;
+        const r = startBuilding(state, planet.id, candidates[0], nowMs, { respectEnergy:true });
+        if (!r.ok) break;
+        queued.push({ planetId:planet.id, building:candidates[0] });
+      }
+    });
+    if (!queued.length) return { ok:false, reason:'Žádná stavba není dostupná (suroviny, pole, energie, denní limit nebo fronta).', queued };
+    return { ok:true, queued, count:queued.length,
+      text:'Hromadné vylepšení zařadilo ' + queued.length + ' staveb.' };
+  }
+  function allBuildQueues(state) {
+    return playerPlanets(state).map(planet => ({
+      planetId:planet.id, name:planet.name, spec:planetSpec(planet),
+      fields:planetFields(planet), energy:planetEnergy(planet),
+      buildsToday: planet.buildDay === dayKey(Date.now()) ? planet.buildsToday : 0,
+      dailyLimit:DAILY_BUILD_LIMIT,
+      queue:(planet.buildQueue || []).map((q,i) => ({ building:q.building,
+        name:BUILDINGS[q.building] ? BUILDINGS[q.building].name : q.building,
+        remainingSec:q.remainingSec, totalSec:q.totalSec, active:i === 0 }))
+    }));
+  }
+  function buildingUpgradePreview(state, planetId, key, nowMs) {
+    const planet = state.planets.find(p => p.id === planetId);
+    if (!planet || !BUILDINGS[key]) return null;
+    const def = BUILDINGS[key];
+    const level = planet.buildings[key] || 0;
+    const cost = buildingCost(state, planet, key);
+    const energyNow = planetEnergy(planet);
+    const energyNext = planetEnergy(planet, key);
+    let effect = def.desc;
+    if (key === 'mineNaquadah') effect = 'Produkce Naq planety +' + (2 * specFactor(planet,'production') * energyNext.factor).toFixed(1) + '/min (před bonusy rasy a výzkumu)';
+    if (key === 'mineTrinium') effect = 'Produkce Tri planety +' + (1.2 * specFactor(planet,'production') * energyNext.factor).toFixed(1) + '/min (před bonusy rasy a výzkumu)';
+    if (key === 'warehouse') effect = 'Sklad +' + Math.round(4000 * (planetSpec(planet)==='trade'?1.5:1)) + ' Naq a +' + Math.round(2500 * (planetSpec(planet)==='trade'?1.5:1)) + ' Tri';
+    return { building:key, name:def.name, level, nextLevel:level + 1, maxLevel:def.maxLevel || null,
+      cost, fields:buildingFields(key), fieldsNow:planetFields(planet),
+      energyUse:def.energyUse || 0, energySupply:def.energySupply || 0,
+      energyNow, energyNext, effect,
+      blockedReason: (planet.status === 'home' || planet.status === 'owned')
+        ? buildingBlockReason(state, planet, key, nowMs) : 'Stavět lze jen na tvé planetě.' };
+  }
+  function planetProductionBreakdown(state, planetId) {
+    const planet = state.planets.find(p => p.id === planetId);
+    if (!planet) return null;
+    const gate = 1 + (planet.buildings.stargate || 0) * 0.1 + (planet.buildings.zpmReactor || 0) * 0.05;
+    const doctrine = doctrineOf(state);
+    const doctrineFactor = doctrine === 'military' ? 0.95 : doctrine === 'economic' ? 1.08 : doctrine === 'exploration' ? 0.97 : 1;
+    const fx = techEffects(state);
+    const factors = {
+      baseNaquadah:(planet.buildings.mineNaquadah || 0) * 2,
+      baseTrinium:(planet.buildings.mineTrinium || 0) * 1.2,
+      gate, planetBonus:(planet.bonus && planet.bonus.mining) || 1,
+      hero:1 + heroBonuses(state, { planetId:planet.id }).production,
+      specialization:specFactor(planet, 'production'),
+      energy:planetEnergy(planet).factor,
+      race:race(state).mining,
+      research:1 + fx.production - (doctrineFactor - 1),
+      doctrine:doctrineFactor,
+      morale:0.8 + state.morale / 250
+    };
+    const mult = factors.gate * factors.planetBonus * factors.hero * factors.specialization *
+      factors.energy * factors.race * factors.research * factors.doctrine * factors.morale;
+    return { planetId:planet.id, name:planet.name, spec:planetSpec(planet), factors,
+      naquadah:factors.baseNaquadah * mult, trinium:factors.baseTrinium * mult,
+      energy:planetEnergy(planet), fields:planetFields(planet) };
   }
 
   function recruitUnit(state, key, amount) {
@@ -1099,7 +1428,7 @@
     if (state.resources.naquadah < costN || state.resources.trinium < costT) return { ok:false, reason:'Nedostatek surovin.' };
     if (state.unitQueue.length >= 10) return { ok:false, reason:'Fronta výroby je plná.' };
     state.resources.naquadah -= costN; state.resources.trinium -= costT;
-    const recruitTime = Math.max(5, Math.round(unit.timeSec * amount / (1 + heroBonuses(state).recruitSpeed + techEffects(state).recruitSpeed)));
+    const recruitTime = Math.max(5, Math.round(unit.timeSec * amount / (1 + heroBonuses(state).recruitSpeed + techEffects(state).recruitSpeed + militarySpecBonus(state))));
     state.unitQueue.push({ unit:key, amount, remainingSec: recruitTime, totalSec: recruitTime });
     return { ok:true };
   }
@@ -1445,7 +1774,7 @@
       state.techFragments += loot.fragments;
       const formerOwner = planet.ownerRaceId;
       planet.status = 'owned'; planet.ownerRaceId = state.raceId; planet.scouted = true;
-      planet.buildings = defaultBuildings(false); planet.buildQueue = [];
+      planet.buildings = defaultBuildings(false); planet.buildQueue = []; planet.spec = null; planet.specCooldownSec = 0;
       planet.garrison = emptyUnits(); planet.defensePower = 60;
       const faction = state.aiFactions.find(f => f.raceId === formerOwner);
       if (faction) { faction.power = Math.max(50, faction.power - 120); faction.relation = clamp(faction.relation - 25, -100, 100); if (faction.status !== 'war') faction.status = 'war'; }
@@ -1558,6 +1887,13 @@
     pushMissionHistory(state, { type:'expedition', title, text, losses, loot, won });
     pushMessage(state, null, title, text, won ? 'event' : 'warning');
     events.push(text);
+    if (won && rng() < 0.08 && num(state.newRaceCooldownSec) <= 0) {
+      const neutral = state.planets.filter(pl => pl.status === 'neutral');
+      if (neutral.length) {
+        const planet = neutral[Math.floor(rng() * neutral.length) % neutral.length];
+        spawnNewRace(state, { planetId:planet.id, kind:'expedition', originRaceId:state.raceId }, rng, events);
+      }
+    }
   }
 
   function resolveMissionArrival(state, mission, rng, events) {
@@ -1581,7 +1917,7 @@
       if (planet && planet.status === 'neutral') {
         planet.status = 'owned'; planet.ownerRaceId = state.raceId;
         planet.population = mission.settlers;
-        planet.buildings = defaultBuildings(false); planet.buildQueue = [];
+        planet.buildings = defaultBuildings(false); planet.buildQueue = []; planet.spec = null; planet.specCooldownSec = 0;
         planet.garrison = emptyUnits(); planet.scouted = true; planet.defensePower = 60;
         gainHeroXp(state, ['explorer','governor'], 30);
         const text = 'Planeta ' + planet.name + ' byla kolonizována (' + mission.settlers + ' tis. osadníků).';
@@ -1675,6 +2011,7 @@
       if (!planet || !aiRace) return false;
       if (m.type === 'colonize' && planet.status === 'neutral') {
         planet.status = 'ai'; planet.ownerRaceId = m.raceId;
+        if (!planetSpec(planet)) planet.spec = specForPlanetType(planet.type);
         planet.defensePower = Math.max(planet.defensePower, Math.round(120 + (faction ? faction.power : 200) * 0.3));
         planet.population = Math.max(planet.population, 15);
         if (faction) faction.power += 40;
@@ -1704,13 +2041,76 @@
     return Math.round(playerPlanets(state).length * 220 + units + researchTotal * 15
       + (state.resources.naquadah + state.resources.trinium) / 20);
   }
+
+  /* ---------- Žebříček ras v27 ---------- */
+  const RANKING_SORTS = { score:'Celkové skóre', planets:'Planety', army:'Armáda',
+    research:'Výzkum', economy:'Ekonomika' };
+  function raceRanking(state, sortBy) {
+    sortBy = RANKING_SORTS[sortBy] ? sortBy : 'score';
+    const prod = productionPerMinute(state);
+    const playerArmy = UNIT_KEYS.reduce((sum,k) =>
+      sum + totalUnits(state,k) * (UNITS[k].attack + UNITS[k].defense), 0);
+    const rows = allRaces(state).map(raceDef => {
+      const isPlayer = raceDef.id === state.raceId;
+      const planets = state.planets.filter(pl => isPlayer
+        ? (pl.status === 'home' || pl.status === 'owned')
+        : (pl.status === 'ai' && pl.ownerRaceId === raceDef.id));
+      const population = planets.reduce((sum,pl) => sum + num(pl.population), 0);
+      const faction = isPlayer ? null : factionOf(state, raceDef.id);
+      const army = isPlayer ? playerArmy : Math.round(num(faction && faction.power));
+      const research = isPlayer ? playerResearchTotal(state) : aiResearchTotal(faction || {});
+      const economy = isPlayer
+        ? Math.round((prod.naquadah + prod.trinium) * 30 + tradeRouteIncome(state) * 20 +
+            (state.resources.naquadah + state.resources.trinium) / 50)
+        : Math.round(planets.length * 140 + population * 3 + army * 0.15 +
+            (faction ? num(faction.buildingsBuilt) * 8 : 0));
+      const components = {
+        planets: Math.round(planets.length * 300 + population * 4),
+        army: Math.round(army),
+        research: Math.round(research * 60),
+        economy
+      };
+      const score = components.planets + components.army + components.research + components.economy;
+      return { raceId:raceDef.id, name:raceDef.name, isPlayer, score, components,
+        planets:planets.length, population:Math.round(population), army:Math.round(army),
+        research, economy };
+    });
+    const byScore = rows.slice().sort((a,b) => b.score - a.score || a.name.localeCompare(b.name));
+    byScore.forEach((row,i) => { row.scoreRank = i + 1; });
+    const prev = state.rankingSnapshot && Array.isArray(state.rankingSnapshot.order)
+      ? state.rankingSnapshot.order : [];
+    rows.forEach(row => {
+      const prevRank = prev.indexOf(row.raceId);
+      row.previousRank = prevRank >= 0 ? prevRank + 1 : null;
+      row.trend = row.previousRank ? row.previousRank - row.scoreRank : 0;
+    });
+    const keyOf = row => sortBy === 'score' ? row.score
+      : sortBy === 'planets' ? row.components.planets
+      : sortBy === 'army' ? row.army
+      : sortBy === 'research' ? row.research
+      : row.economy;
+    const sorted = rows.slice().sort((a,b) => keyOf(b) - keyOf(a) || b.score - a.score || a.name.localeCompare(b.name));
+    sorted.forEach((row,i) => { row.rank = i + 1; });
+    const player = rows.find(r => r.isPlayer) || null;
+    return { sortBy, rows:sorted, playerRank: player ? player.scoreRank : null,
+      leader: byScore[0] || null, total:rows.length };
+  }
+  /* Snapshot pořadí pro trend: obnoví se nejvýš jednou za hodinu herního času. */
+  function updateRankingSnapshot(state, force) {
+    if (!state.raceId) return;
+    const snap = state.rankingSnapshot;
+    if (!force && snap && num(state.ageSec) - num(snap.ageSec) < 3600) return;
+    const ranking = raceRanking(state, 'score');
+    state.rankingSnapshot = { order: ranking.rows.map(r => r.raceId), ageSec: num(state.ageSec) };
+  }
+
   function tradeRoutes(state) {
     return state.aiFactions
       .filter(f => f.status === 'trade' || f.status === 'alliance')
       .map(f => {
         const aiPlanets = state.planets.filter(pl => pl.status === 'ai' && pl.ownerRaceId === f.raceId).length;
         const base = f.status === 'alliance' ? 14 : 9;
-        const income = Math.round((base + aiPlanets * 3) * (1 + Math.max(0, f.relation) / 200) * (1 + heroBonuses(state).trade + techEffects(state).trade));
+        const income = Math.round((base + aiPlanets * 3) * (1 + Math.max(0, f.relation) / 200) * (1 + heroBonuses(state).trade + techEffects(state).trade + tradeSpecBonus(state)));
         return { raceId:f.raceId, status:f.status, relation:f.relation, planets:aiPlanets, incomePerMinute:income };
       });
   }
@@ -1725,7 +2125,7 @@
     amount = Math.floor(num(amount));
     const prices = marketPrices(state);
     const pacts = state.aiFactions.filter(f => f.status === 'trade' || f.status === 'alliance').length;
-    const improvement = clamp(heroBonuses(state).trade + techEffects(state).market + pacts * 0.02, 0, 0.35);
+    const improvement = clamp(heroBonuses(state).trade + techEffects(state).market + tradeSpecBonus(state) * 0.5 + pacts * 0.02, 0, 0.35);
     const spread = 0.05 - improvement * 0.5;
     const other = resource === 'trinium' ? 'naquadah' : 'trinium';
     const unitPrice = prices[resource] / 100; // v druhé surovině za 1 ks
@@ -1745,6 +2145,8 @@
     const quote = marketQuote(state, resource, side, amount);
     if (state.resources[quote.payResource] < quote.payAmount)
       return { ok:false, reason:'Nedostatek suroviny: potřeba ' + quote.payAmount + '.' };
+    if (state.resources[quote.receiveResource] + quote.receiveAmount > storageCapacity(state)[quote.receiveResource])
+      return { ok:false, reason:'Sklad je plný – postav sklad, nebo obchoduj menší množství.' };
     state.resources[quote.payResource] -= quote.payAmount;
     state.resources[quote.receiveResource] += quote.receiveAmount;
     /* Dopad na cenu: nákup Trinia ji zvedá, prodej sráží (a naopak u Naquadahu). */
@@ -1953,6 +2355,235 @@
   }
 
   /* Jeden tah AI: jedna náhodná frakce udělá jednu akci. Vrací události pro UI. */
+
+  /* AI staví podle specializace planety, respektuje pole a energii. */
+  function aiBuildStep(state, faction, rng) {
+    rng = typeof rng === 'function' ? rng : Math.random;
+    const own = state.planets.filter(p => p.status === 'ai' && p.ownerRaceId === faction.raceId);
+    if (!own.length) return null;
+    const planet = own[Math.floor(rng() * own.length) % own.length];
+    if (!planetSpec(planet)) planet.spec = specForPlanetType(planet.type);
+    const priority = { mining:['mineNaquadah','mineTrinium','warehouse','powerPlant'],
+      military:['barracks','shipyard','defensePlatform','powerPlant'],
+      research:['researchLab','powerPlant','warehouse'],
+      trade:['warehouse','housing','mineNaquadah','powerPlant'] }[planet.spec];
+    for (const key of priority) {
+      if ((planet.buildings[key] || 0) >= 8) continue;
+      if (key !== 'powerPlant' && planetFields(planet).free < buildingFields(key)) continue;
+      const e = planetEnergy(planet, key);
+      if (key !== 'powerPlant' && e.use > e.supply) continue;
+      planet.buildings[key] = (planet.buildings[key] || 0) + 1;
+      faction.buildingsBuilt = Math.floor(num(faction.buildingsBuilt)) + 1;
+      const gain = planet.spec === 'military' ? 14 : planet.spec === 'mining' ? 8 : 6;
+      faction.power += gain;
+      planet.defensePower += planet.spec === 'military' ? 16 : 6;
+      return { planetId:planet.id, building:key, spec:planet.spec };
+    }
+    return null;
+  }
+
+  /* ---------- Vznik nových ras v27 ---------- */
+  const NEW_RACE_MAX = 6;
+  const NEW_RACE_COOLDOWN_SEC = 5400;
+  const NEW_RACE_COLORS = ['#f472b6','#22d3ee','#a3e635','#fb923c','#e879f9','#facc15'];
+  function newRaceName(state, kind, originRaceId, planet) {
+    const p = planet ? planet.name : 'neznámého světa';
+    const pool = {
+      secession:['Nezávislá kolonie ' + p, 'Svobodný ' + p, 'Republika ' + p],
+      split: originRaceId === 'goauld' ? ['Svobodní Jaffové z ' + p, "Tok'ra buňka " + p]
+        : originRaceId === 'wraith' ? ['Wraithský klan ' + p, 'Odtržený úl ' + p]
+        : originRaceId === 'ori' ? ['Ori konvertité z ' + p, 'Odpadlíci Ori z ' + p]
+        : ['Odtržená frakce ' + p, 'Svobodný ' + p],
+      liberated:['Osvobození z ' + p, 'Svobodní lidé ' + p, 'Republika ' + p],
+      expedition:['Lidé z ' + p, 'Civilizace ' + p, 'Kmen ' + p]
+    }[kind] || ['Nová rasa z ' + p];
+    const taken = new Set(allRaces(state).map(r => r.name));
+    for (const name of pool) if (!taken.has(name)) return name;
+    let i = 2;
+    while (taken.has(pool[0] + ' ' + i)) i++;
+    return pool[0] + ' ' + i;
+  }
+  function spawnNewRace(state, opts, rng, events) {
+    opts = opts || {}; rng = typeof rng === 'function' ? rng : Math.random;
+    state.newRaces = Array.isArray(state.newRaces) ? state.newRaces : [];
+    if (state.newRaces.length >= NEW_RACE_MAX)
+      return { ok:false, reason:'Strop nových ras (' + NEW_RACE_MAX + ') je naplněn.' };
+    const planet = state.planets.find(pl => pl.id === opts.planetId);
+    if (!planet) return { ok:false, reason:'Planeta nebyla nalezena.' };
+    if (planet.id === 'home' || planet.status === 'home' || planet.id === 'atlantis')
+      return { ok:false, reason:'Domovská planeta ani Atlantis se nikdy neodtrhnou.' };
+    const kind = ['secession','split','liberated','expedition'].includes(opts.kind) ? opts.kind : 'split';
+    const originRaceId = opts.originRaceId || planet.ownerRaceId || state.raceId;
+    if ((planet.status === 'owned') && !opts.fromWarning)
+      return { ok:false, reason:'Tvá kolonie se může odtrhnout jen po předchozím varování.' };
+    if (state.aiFactions.some(f => f.raceId && planet.ownerRaceId === f.raceId &&
+        state.planets.filter(pl => pl.status === 'ai' && pl.ownerRaceId === f.raceId).length <= 1) &&
+        kind === 'split')
+      return { ok:false, reason:'Frakce se nemůže odtrhnout od poslední planety rasy.' };
+    const origin = raceById(originRaceId, state) || race(state);
+    const seq = Math.max(1, Math.floor(num(state.newRaceSeq, 1)));
+    state.newRaceSeq = seq + 1;
+    const jitter = () => Math.round((rng() - 0.5) * 20) / 100;
+    const def = {
+      id:'new-' + seq, name:newRaceName(state, kind, originRaceId, planet),
+      home:planet.name, homePlanetId:planet.id, originRaceId, kind,
+      originLabel: kind === 'secession' ? 'nezávislá kolonie hráče'
+        : kind === 'liberated' ? 'osvobozená od ' + origin.name
+        : kind === 'expedition' ? 'objevená expedicí'
+        : 'odtržená frakce od ' + origin.name,
+      color: NEW_RACE_COLORS[(seq - 1) % NEW_RACE_COLORS.length],
+      mining:clamp(origin.mining + jitter(), 0.7, 1.4),
+      army:clamp(origin.army + jitter(), 0.7, 1.4),
+      research:clamp(origin.research + jitter(), 0.7, 1.45),
+      diplomacy:clamp(origin.diplomacy + jitter(), 0.4, 1.5),
+      morale:clamp(Math.round(origin.morale + (rng() - 0.5) * 10), -10, 20),
+      aggression:clamp(origin.aggression + (kind === 'liberated' ? -0.25 : kind === 'secession' ? 0.1 : 0) + (rng() - 0.5) * 0.2, 0.05, 0.95),
+      units:['Voják ' + planet.name, 'Kluzák ' + planet.name, 'Loď ' + planet.name],
+      createdAgeSec: Math.floor(num(state.ageSec))
+    };
+    state.newRaces.push(def);
+    registerNewRaces(state);
+    const formerOwner = planet.ownerRaceId;
+    planet.status = 'ai'; planet.ownerRaceId = def.id; planet.scouted = true;
+    planet.spec = specForPlanetType(planet.type); planet.specCooldownSec = 0;
+    planet.buildQueue = []; planet.garrison = emptyUnits();
+    planet.defensePower = Math.max(180, Math.round(num(planet.defensePower, 120)));
+    planet.population = Math.max(10, num(planet.population, 15));
+    const relation = kind === 'liberated' ? 40 : kind === 'expedition' ? 20
+      : kind === 'secession' ? -20 : Math.round(20 - def.aggression * 50);
+    const faction = { raceId:def.id, power:Math.round(220 + def.aggression * 250),
+      relation, status: def.aggression >= 0.85 && kind === 'secession' ? 'war' : 'neutral',
+      research:{ military:1, economy:1, exploration:1 }, researchProgress:0,
+      doctrine:doctrineForRace(def), buildingsBuilt:0, isNewRace:true };
+    state.aiFactions.push(faction);
+    const former = formerOwner && formerOwner !== state.raceId ? factionOf(state, formerOwner) : null;
+    if (former) { former.power = Math.max(50, former.power - 100); }
+    if (kind === 'secession') state.morale = clamp(state.morale - 5, 10, 100);
+    state.newRaceCooldownSec = NEW_RACE_COOLDOWN_SEC;
+    if (state.pendingSecession && state.pendingSecession.planetId === planet.id) state.pendingSecession = null;
+    const text = 'Vznikla nová rasa: ' + def.name + ' (' + def.originLabel + ', domov ' + planet.name +
+      '). Řídí ji AI jako ostatní rasy – najdeš ji v diplomacii a žebříčku. ' +
+      'Můžeš ji podpořit, nebo potlačit v AI → Diplomacie.';
+    pushMessage(state, def.id, 'Nová rasa: ' + def.name, text, 'event');
+    pushMissionHistory(state, { type:'new-race', title:'Nová rasa – ' + def.name, text, planetId:planet.id });
+    if (events) events.push(text);
+    return { ok:true, race:def, faction, planetId:planet.id, text };
+  }
+  function supportNewRace(state, raceId, action) {
+    const def = (state.newRaces || []).find(r => r.id === raceId);
+    const faction = factionOf(state, raceId);
+    if (!def || !faction) return { ok:false, reason:'Tato rasa nevznikla během hry.' };
+    if (action === 'recognize') {
+      faction.relation = clamp(faction.relation + 45, -100, 100);
+      if (faction.status === 'war') faction.status = 'neutral';
+      state.morale = clamp(state.morale + 2, 10, 100);
+      return { ok:true, text:'Uznáváš nezávislost rasy ' + def.name + '. Vztahy výrazně rostou.' };
+    }
+    if (action === 'gift') {
+      if (state.resources.naquadah < 300 || state.resources.trinium < 200)
+        return { ok:false, reason:'Dar vyžaduje 300 Naq a 200 Tri.' };
+      state.resources.naquadah -= 300; state.resources.trinium -= 200;
+      faction.relation = clamp(faction.relation + 20, -100, 100);
+      faction.power += 40;
+      return { ok:true, text:'Dar pro ' + def.name + ' dorazil. Vztahy i síla nové rasy rostou.' };
+    }
+    if (action === 'alliance') {
+      if (faction.relation < 30)
+        return { ok:false, reason:'Na spojenectví je potřeba vztah aspoň +30 (teď ' + faction.relation + '). Nejdřív uznej nezávislost nebo pošli dar.' };
+      faction.status = 'alliance';
+      faction.relation = clamp(faction.relation + 10, -100, 100);
+      return { ok:true, text:'Spojenectví s rasou ' + def.name + ' uzavřeno, obchodní trasa běží.' };
+    }
+    if (action === 'suppress') {
+      faction.status = 'war';
+      faction.relation = clamp(faction.relation - 40, -100, 100);
+      state.morale = clamp(state.morale - 3, 10, 100);
+      return { ok:true, text:'Potlačuješ rasu ' + def.name + ' – jste ve válce, morálka klesá. Útočit můžeš v Planetách.' };
+    }
+    if (action === 'tribute') {
+      if (playerPower(state) > faction.power * 1.5) {
+        const lootN = 250, lootT = 150;
+        addResourceCapped(state, 'naquadah', lootN);
+        addResourceCapped(state, 'trinium', lootT);
+        faction.relation = clamp(faction.relation - 30, -100, 100);
+        faction.power = Math.max(50, faction.power - 40);
+        return { ok:true, text:def.name + ' zaplatili tribut ' + lootN + ' Naq a ' + lootT + ' Tri. Vztahy klesly.' };
+      }
+      faction.relation = clamp(faction.relation - 15, -100, 100);
+      return { ok:true, text:def.name + ' tribut odmítli – nejsi dost silný. Vztahy klesly.' };
+    }
+    return { ok:false, reason:'Neznámá akce.' };
+  }
+  function interveneSecession(state, action) {
+    const pending = state.pendingSecession;
+    if (!pending) return { ok:false, reason:'Žádná kolonie nehrozí odtržením.' };
+    const planet = state.planets.find(p => p.id === pending.planetId);
+    if (action === 'autonomy') {
+      if (state.resources.naquadah < 400 || state.resources.trinium < 250)
+        return { ok:false, reason:'Autonomie a investice vyžadují 400 Naq a 250 Tri.' };
+      state.resources.naquadah -= 400; state.resources.trinium -= 250;
+      state.morale = clamp(state.morale + 6, 10, 100);
+      state.pendingSecession = null;
+      return { ok:true, text:'Kolonie ' + (planet ? planet.name : '') + ' dostala autonomii a investice, odtržení je odvráceno.' };
+    }
+    if (action === 'garrison') {
+      if (state.resources.energy < 30) return { ok:false, reason:'Posádka vyžaduje 30 energie.' };
+      state.resources.energy -= 30;
+      state.morale = clamp(state.morale - 2, 10, 100);
+      state.pendingSecession = null;
+      return { ok:true, text:'Posádka na kolonii ' + (planet ? planet.name : '') + ' odtržení potlačila, morálka mírně klesá.' };
+    }
+    return { ok:false, reason:'Neznámý zásah.' };
+  }
+  function processNewRaces(state, elapsedSec, rng, events) {
+    rng = typeof rng === 'function' ? rng : Math.random;
+    state.newRaces = Array.isArray(state.newRaces) ? state.newRaces : [];
+    state.newRaceCooldownSec = Math.max(0, num(state.newRaceCooldownSec) - elapsedSec);
+    /* Varování před odtržením vlastní kolonie – nikdy bez varování. */
+    if (state.pendingSecession) {
+      state.pendingSecession.remainingSec -= elapsedSec;
+      const planet = state.planets.find(p => p.id === state.pendingSecession.planetId);
+      if (!planet || planet.status !== 'owned' || planet.id === 'atlantis') state.pendingSecession = null;
+      else if (state.pendingSecession.remainingSec <= 0) {
+        spawnNewRace(state, { planetId:planet.id, kind:'secession',
+          originRaceId:state.raceId, fromWarning:true }, rng, events);
+        return;
+      }
+    }
+    if (!state.raceId || state.needsRaceChoice) return;
+    if (!state.pendingSecession && state.newRaces.length < NEW_RACE_MAX) {
+      const colonies = playerPlanets(state).filter(p => p.status === 'owned' && p.id !== 'atlantis');
+      const risk = colonies.length >= 3 && (state.morale < 45 || (colonies.length >= 6 && state.morale < 60));
+      if (risk && rng() < elapsedSec / 7200) {
+        const planet = colonies[Math.floor(rng() * colonies.length) % colonies.length];
+        state.pendingSecession = { planetId:planet.id, remainingSec:1800,
+          reason: state.morale < 45 ? 'nízká morálka' : 'velké impérium a vzdálenost' };
+        const text = '⚠ Kolonie ' + planet.name + ' hrozí vyhlášením nezávislosti (' +
+          state.pendingSecession.reason + ') za 30 min. Zasáhni na Domů: autonomie, nebo posádka.';
+        pushMessage(state, null, 'Hrozí odtržení kolonie', text, 'warning');
+        if (events) events.push(text);
+        return;
+      }
+    }
+    if (state.newRaceCooldownSec > 0 || state.ageSec < 2700 || state.newRaces.length >= NEW_RACE_MAX) return;
+    if (rng() >= elapsedSec / 7200) return;
+    /* Události: odtržení od AI / osvobození od Ori a Wraithů / objevení na neutrální planetě. */
+    const aiPlanets = state.planets.filter(p => p.status === 'ai');
+    const liberated = aiPlanets.filter(p => ['ori','wraith'].includes(p.ownerRaceId));
+    const splittable = aiPlanets.filter(p =>
+      state.planets.filter(x => x.status === 'ai' && x.ownerRaceId === p.ownerRaceId).length >= 2);
+    const neutral = state.planets.filter(p => p.status === 'neutral');
+    const options = [];
+    if (splittable.length) options.push({ kind:'split', planets:splittable });
+    if (liberated.length) options.push({ kind:'liberated', planets:liberated });
+    if (neutral.length) options.push({ kind:'expedition', planets:neutral });
+    if (!options.length) return;
+    const opt = options[Math.floor(rng() * options.length) % options.length];
+    const planet = opt.planets[Math.floor(rng() * opt.planets.length) % opt.planets.length];
+    spawnNewRace(state, { planetId:planet.id, kind:opt.kind,
+      originRaceId: planet.ownerRaceId || state.raceId }, rng, events);
+  }
+
   function aiTurn(state, rng) {
     rng = typeof rng === 'function' ? rng : Math.random;
     const events = [];
@@ -1975,6 +2606,7 @@
         events.push(aiRace.name + ' vyslali kolonizační loď k planetě ' + planet.name + '.');
       }
     } else if (roll < 0.55) {
+      aiBuildStep(state, faction, rng);
       const gain = Math.round(25 + aiRace.army * 35 + rng() * 30);
       faction.power += gain;
       ownPlanets.forEach(p => { p.defensePower += Math.round(gain * 0.15); });
@@ -2069,6 +2701,7 @@
       const defense = defensePower(state, planet);
       if (atk.power > defense * 1.2 && planet.status === 'owned') {
         planet.status = 'ai'; planet.ownerRaceId = atk.raceId; planet.scouted = false;
+        planet.spec = specForPlanetType(planet.type); planet.specCooldownSec = 0;
         planet.defensePower = Math.round(atk.power * 0.4);
         state.morale = clamp(state.morale - 8, 10, 100);
         const text = (aiRace ? aiRace.name : 'AI') + ' dobyli tvou planetu ' + planet.name + ' (útok ' + atk.power + ' vs. obrana ' + defense + ').';
@@ -2101,13 +2734,15 @@
     state.doctrineCooldownSec = Math.max(0, num(state.doctrineCooldownSec) - capped);
     playerPlanets(state).forEach(pl => {
       pl.labSpecCooldownSec = Math.max(0, num(pl.labSpecCooldownSec) - capped);
+      pl.specCooldownSec = Math.max(0, num(pl.specCooldownSec) - capped);
     });
     trimScientists(state);
+    updateRankingSnapshot(state);
 
     const prod = productionPerMinute(state);
     const upkeep = upkeepPerMinute(state);
-    state.resources.naquadah = Math.max(0, state.resources.naquadah + (prod.naquadah + tradeRouteIncome(state) - upkeep) * capped / 60);
-    state.resources.trinium = Math.max(0, state.resources.trinium + prod.trinium * capped / 60);
+    addResourceCapped(state, 'naquadah', (prod.naquadah + tradeRouteIncome(state) - upkeep) * capped / 60);
+    addResourceCapped(state, 'trinium', prod.trinium * capped / 60);
     state.resources.energy = clamp(state.resources.energy + capped / 10, 0, energyCapacity(state));
     if (prod.naquadah < upkeep) state.morale = clamp(state.morale - capped / 600, 10, 100);
     else state.morale = clamp(state.morale + (70 + race(state).morale + heroBonuses(state).morale + techEffects(state).moraleBonus - state.morale) * Math.min(1, capped / 3600), 10, 100);
@@ -2180,6 +2815,7 @@
 
     resolvePendingAttacks(state, capped, events);
     processCampaign(state, capped, rng, events);
+    processNewRaces(state, capped, rng, events);
 
     /* AI tah každou minutu, offline strop 1 hodina. */
     state.aiTimerSec += Math.min(elapsed, AI_OFFLINE_CAP_SEC);
@@ -2283,6 +2919,9 @@
     p.garrison = sanitizeUnits(saved.garrison);
     p.labSpec = BRANCH_KEYS.includes(saved.labSpec) ? saved.labSpec : null;
     p.labSpecCooldownSec = clamp(Math.round(num(saved.labSpecCooldownSec)), 0, 86400);
+    p.spec = PLANET_SPECS[saved.spec] ? saved.spec
+      : (p.status === 'ai' ? specForPlanetType(p.type) : null);
+    p.specCooldownSec = clamp(Math.round(num(saved.specCooldownSec)), 0, 86400);
     p.buildsToday = clamp(Math.floor(num(saved.buildsToday)), 0, DAILY_BUILD_LIMIT);
     p.buildDay = typeof saved.buildDay === 'string' ? saved.buildDay : '';
     return p;
@@ -2346,7 +2985,7 @@
   function normalizeState(config, saved, nowMs) {
     const now = nowMs || Date.now();
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return createInitialState(config, now);
-    if (![VERSION, 'v25', 'v24', 'v23', 'v21', 'v20'].includes(saved.version)) return migrateOldSave(config, saved, now);
+    if (![VERSION, 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'].includes(saved.version)) return migrateOldSave(config, saved, now);
     const fromV20 = saved.version === 'v20';
     const state = createInitialState(config, now);
     state.raceId = raceById(saved.raceId) ? saved.raceId : null;
@@ -2358,6 +2997,36 @@
     }
     state.morale = clamp(num(saved.morale, 70), 10, 100);
     state.techFragments = Math.max(0, Math.floor(num(saved.techFragments)));
+    state.newRaces = Array.isArray(saved.newRaces)
+      ? saved.newRaces.filter(r => r && typeof r.id === 'string' && r.id.startsWith('new-') &&
+            typeof r.name === 'string' && r.name)
+          .slice(0, NEW_RACE_MAX).map((r, i) => ({
+            id:r.id.slice(0, 30), name:r.name.slice(0, 60),
+            home: typeof r.home === 'string' ? r.home.slice(0, 40) : '',
+            homePlanetId: typeof r.homePlanetId === 'string' ? r.homePlanetId : null,
+            originRaceId: typeof r.originRaceId === 'string' ? r.originRaceId.slice(0, 30) : null,
+            kind: ['secession','split','liberated','expedition'].includes(r.kind) ? r.kind : 'split',
+            originLabel: typeof r.originLabel === 'string' ? r.originLabel.slice(0, 80) : 'nová rasa',
+            color: typeof r.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(r.color) ? r.color : NEW_RACE_COLORS[i % NEW_RACE_COLORS.length],
+            mining:clamp(num(r.mining, 1), 0.7, 1.4), army:clamp(num(r.army, 1), 0.7, 1.4),
+            research:clamp(num(r.research, 1), 0.7, 1.45), diplomacy:clamp(num(r.diplomacy, 1), 0.4, 1.5),
+            morale:clamp(Math.round(num(r.morale)), -10, 20),
+            aggression:clamp(num(r.aggression, 0.4), 0.05, 0.95),
+            units: Array.isArray(r.units) ? r.units.slice(0,3).map(u => String(u).slice(0,40)) : ['Voják','Kluzák','Loď'],
+            createdAgeSec: clamp(Math.floor(num(r.createdAgeSec)), 0, 1e9)
+          }))
+          .filter((r,i,arr) => arr.findIndex(x => x.id === r.id) === i)
+      : [];
+    registerNewRaces(state);
+    state.newRaceSeq = Math.max(1, Math.floor(num(saved.newRaceSeq, state.newRaces.length + 1)));
+    state.newRaceCooldownSec = clamp(Math.round(num(saved.newRaceCooldownSec, 2700)), 0, 86400);
+    state.pendingSecession = (saved.pendingSecession && typeof saved.pendingSecession === 'object' &&
+        state.planets.some(pl => pl.id === saved.pendingSecession.planetId) &&
+        saved.pendingSecession.planetId !== 'atlantis' && num(saved.pendingSecession.remainingSec) > 0)
+      ? { planetId:saved.pendingSecession.planetId,
+          remainingSec:clamp(Math.round(num(saved.pendingSecession.remainingSec)), 1, 86400),
+          reason: typeof saved.pendingSecession.reason === 'string' ? saved.pendingSecession.reason.slice(0,60) : 'nespokojenost' }
+      : null;
     const templates = freshPlanets();
     state.planets = templates.map(t => sanitizePlanet(
       { ...t, ownerRaceId: (PLANETS.find(p => p.id === t.id) || {}).owner || null },
@@ -2409,6 +3078,7 @@
                          exploration:clamp(Math.floor(num(aiResearch.exploration)),0,20) },
               researchProgress: clamp(num(f.researchProgress), 0, 29),
               doctrine: DOCTRINES[f.doctrine] ? f.doctrine : doctrineForRace(def),
+              buildingsBuilt: clamp(Math.floor(num(f.buildingsBuilt)), 0, 100000), isNewRace: f.isNewRace === true,
               relation: fromV20
                 ? clamp(Math.round(num(f.relation,50)) * 2 - 100, -100, 100)
                 : clamp(Math.round(num(f.relation, initialRelation(def))), -100, 100),
@@ -2566,6 +3236,11 @@
       });
     }
     state.campaign = sanitizeCampaign(saved.campaign, state);
+    state.rankingSnapshot = (saved.rankingSnapshot && Array.isArray(saved.rankingSnapshot.order))
+      ? { order: saved.rankingSnapshot.order.filter(id => raceById(id, state)).slice(0, 22),
+          ageSec: clamp(num(saved.rankingSnapshot.ageSec), 0, 1e9) }
+      : null;
+    if (state.raceId && !state.rankingSnapshot) updateRankingSnapshot(state, true);
     state.ageSec = Math.max(0, num(saved.ageSec));
     state.aiTimerSec = clamp(num(saved.aiTimerSec), 0, 59);
     state.lastTickAt = num(saved.lastTickAt, now) || now;
@@ -2736,7 +3411,9 @@
   function atlantisDefenseBonus(state) {
     const c = state && state.campaign;
     if (!c || !c.atlantis || !c.atlantis.unlocked) return 0;
-    return Math.round(num(c.atlantis.shield) * 8 + num(c.atlantis.drones) * 4);
+    const planet = atlantisPlanet(state);
+    const gen = planet ? (planet.buildings.shieldGenerator || 0) : 0;
+    return Math.round(num(c.atlantis.shield) * (8 + gen * 2) + num(c.atlantis.drones) * 4 + gen * 150);
   }
   function boostShield(state, energyAmount) {
     const c = ensureCampaign(state);
@@ -3503,12 +4180,17 @@
     VERSION, UNIT_KEYS, BUILDING_KEYS, RESEARCH_KEYS, LEGACY_RESEARCH_KEYS, RACES, BUILDINGS, UNITS, RESEARCH,
     TECH_BRANCHES, TECHS, TECH_BY_ID, RACE_TECHS, BRANCH_KEYS,
     DOCTRINES, DOCTRINE_CHANGE_COST, DOCTRINE_COOLDOWN_SEC, PROJECTS, PROJECT_KEYS,
+    PLANET_SPECS, PLANET_SPEC_KEYS, SPEC_CHANGE_COST, SPEC_COOLDOWN_SEC, BUILD_TEMPLATES,
     STRATEGIES, PLANETS, DEFAULT_CONFIG, DAILY_BUILD_LIMIT,
     HERO_ROLES, HERO_ROLE_KEYS, HERO_NAMES, DIPLOMACY_STATES,
     clone, raceById, createInitialState, normalizeState, chooseRace,
     playerPlanets, productionPerMinute, energyCapacity, housingCapacity, unitCapacity,
     totalUnits, upkeepPerMinute, fleetPower, defensePower, hegemony,
-    buildingCost, startBuilding, researchCost, applyResearch, enqueueResearch, cancelResearch,
+    buildingCost, startBuilding, demolishBuilding, applyBuildingTemplate, upgradeAllBuildings,
+    allBuildQueues, buildingUpgradePreview, planetProductionBreakdown, buildingBlockReason, buildingLockReason,
+    planetSpec, setPlanetSpecialization, planetFields, planetFieldsUsed, planetFieldsCapacity, planetEnergy,
+    storageCapacity, storageStatus, addResourceCapped, militarySpecBonus, tradeSpecBonus, archiveLevels,
+    effectiveLabLevels, aiBuildStep, researchCost, applyResearch, enqueueResearch, cancelResearch,
     researchLevel, projectedResearchLevel, hasTech, hasRaceTech, techEffects, techStatus,
     techMissingPrereq, sciencePerMinute, labLevels, isUnitUnlocked, isBuildingUnlocked, aiResearchTotal,
     recruitUnit, deployUnit, colonizeCost, colonizePlanet, scoutPlanet, scoutCost, attackPlanet,
@@ -3517,7 +4199,7 @@
     missionTargetCoords, missionProgress, radarPowerKnown, ensureAnomalies, processMissions,
     acceptOffer, declineOffer, haggleOffer, exchange, aiTurn, tick, unitName, exploreAnomaly,
     heroDef, heroPool, heroBonuses, activeHeroes, heroRecruitCost, recruitHero, assignHero, gainHeroXp,
-    factionOf, playerPower, tradeRoutes, tradeRouteIncome, marketPrices, marketQuote, marketTrade,
+    factionOf, playerPower, allRaces, registerNewRaces, spawnNewRace, supportNewRace, interveneSecession, processNewRaces, NEW_RACE_MAX, NEW_RACE_COOLDOWN_SEC, raceRanking, updateRankingSnapshot, RANKING_SORTS, tradeRoutes, tradeRouteIncome, marketPrices, marketQuote, marketTrade,
     buyUnitsFromAi, diplomacyAction,
     doctrineOf, doctrineForRace, chooseDoctrine,
     scientistTotal, scientistAllocation, scientistAssigned, scientistFree, trimScientists,

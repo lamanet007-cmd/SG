@@ -1,7 +1,7 @@
 'use strict';
-/* Stellar Command v26 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
-const SAVE_KEY = 'stellar_save_v26';
-const OLD_KEYS = ['stellar_save_v25', 'stellar_save_v24', 'stellar_save_v23', 'stellar_save_v21', 'stellar_save_v20', 'stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
+/* Stellar Command v27 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
+const SAVE_KEY = 'stellar_save_v27';
+const OLD_KEYS = ['stellar_save_v26', 'stellar_save_v25', 'stellar_save_v24', 'stellar_save_v23', 'stellar_save_v21', 'stellar_save_v20', 'stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
 let state = null;
 let tickHandle = null;
 let saveCounter = 0;
@@ -11,7 +11,7 @@ const ui = {
   colonizePlanetId: null, colonizeSourceId: 'home', settlers: 10,
   attackPlanetId: null, attackFleetId: 1, strategyId: 'envelop',
   recruitQty: { infantry: 10, universal: 2, ship: 1, capital: 1 }, deployFleetId: 1, researchBranch: 'military',
-  aiTab: 'diplomacy', marketResource: 'trinium', marketQty: 200, buyUnitQty: 5, selectedPlanetId: null,
+  aiTab: 'diplomacy', rankingSort: 'score', marketResource: 'trinium', marketQty: 200, buyUnitQty: 5, selectedPlanetId: null,
   armyTab: 'units', expeditionShips: 2, expeditionHeroId: '', reinforceFleetId: 1, reinforceTargetId: null,
   researchTab: 'tree', projectInvest: 5,
   shieldEnergy: 40, droneQty: 10, icarusChargeQty: 100, destinySupplyQty: 1
@@ -108,7 +108,10 @@ const RACE_COLORS = { earth:'#38bdf8', goauld:'#f59e0b', wraith:'#a78bfa', tolla
   optric:'#f472b6', aschen:'#94a3b8', genii:'#84cc16', travelers:'#fb923c', outcasts:'#ef4444',
   asgard:'#cbd5e1', ancient:'#facc15', ori:'#e7c873', replicator:'#22d3ee', tokra:'#34d399',
   jaffa:'#f97316', nox:'#4ade80' };
-function raceColor(raceId) { return RACE_COLORS[raceId] || '#38bdf8'; }
+function raceColor(raceId) {
+  const dynamic = state && state.newRaces ? state.newRaces.find(r => r.id === raceId) : null;
+  return (dynamic && dynamic.color) || RACE_COLORS[raceId] || '#38bdf8';
+}
 function applyRaceAccent(race) {
   if (!race) return;
   document.documentElement.style.setProperty('--accent', raceColor(race.id));
@@ -134,7 +137,11 @@ const ICON_PATHS = {
   universal:'M5 17l4-9 3 5 3-5 4 9M5 17h14',
   ship:'M12 3c3 3 4 7 4 11l-4-2-4 2c0-4 1-8 4-11ZM8 18c-1 1-2 3-2 3M16 18c1 1 2 3 2 3',
   capital:'M4 17l3-8 5-4 5 4 3 8M4 17h16M12 5v12',
-  zpmReactor:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z'
+  zpmReactor:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z',
+  warehouse:'M4 10l8-6 8 6v10H4zM8 20v-6h8v6',
+  shieldGenerator:'M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z',
+  ancientArchive:'M5 4h12a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2zM5 16a2 2 0 0 1 2-2h12',
+  defensePlatform:'M12 3v6M5 21l7-12 7 12M4 15h16'
 };
 function svgIcon(name, className) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -432,9 +439,12 @@ function uiSignature() {
     state.doctrine || '',
     GameCore.scientistAllocation(state).military + '/' + GameCore.scientistAllocation(state).economy + '/' + GameCore.scientistAllocation(state).exploration,
     GameCore.PROJECT_KEYS.map(k => { const pr = GameCore.projectState(state, k); return pr.invested + ':' + pr.completions; }).join(','),
-    state.planets.map(pl => pl.labSpec || '').join(','),
+    state.planets.map(pl => (pl.labSpec || '') + ':' + (pl.spec || '') + ':' + GameCore.BUILDING_KEYS.map(k => pl.buildings[k] || 0).join('/')).join(','),
     Object.keys(state.reverseDiscounts || {}).sort().join(','),
     state.aiFactions.map(f => GameCore.aiResearchTotal(f)).join(','),
+    state.rankingSnapshot ? state.rankingSnapshot.order.join(',') : '',
+    (state.newRaces || []).map(r => r.id).join(','),
+    state.pendingSecession ? state.pendingSecession.planetId : '',
     GameCore.UNIT_KEYS.map(k => GameCore.totalUnits(state, k)).join(','),
     state.fleets.map(f => GameCore.UNIT_KEYS.map(k => f.units[k]).join('/')).join(','),
     (() => { const cs = GameCore.campaignStatus(state); return [
@@ -535,6 +545,16 @@ function renderHome() {
   row(main, 'Produkce Trinia', '+' + fmt1(prod.trinium) + ' / min');
   row(main, 'Žold armády', '−' + fmt1(GameCore.upkeepPerMinute(state)) + ' Naq / min');
   row(main, 'Morálka', fmt(state.morale) + ' %');
+  const storage = GameCore.storageStatus(state);
+  row(main, 'Sklad Naq / Tri', fmt(storage.naquadah.amount) + ' / ' + fmt(storage.naquadah.capacity) +
+    ' · ' + fmt(storage.trinium.amount) + ' / ' + fmt(storage.trinium.capacity));
+  if (storage.warning)
+    add(main, node('p', 'locked-text', '⚠ Sklad je téměř plný – další produkce propadne. Postav sklad ve Stavbách.'));
+  GameCore.playerPlanets(state).forEach(pl => {
+    const e = GameCore.planetEnergy(pl);
+    if (e.deficit) add(main, node('p', 'locked-text', '⚠ Energie na planetě ' + pl.name +
+      ': dodávka ' + e.supply + ' / spotřeba ' + e.use + ' – produkce planety je snížená.'));
+  });
   if (state.pendingAttacks.length) {
     state.pendingAttacks.forEach(atk => {
       const planet = state.planets.find(p => p.id === atk.planetId);
@@ -546,6 +566,31 @@ function renderHome() {
         '. Tvá obrana: ' + fmt(GameCore.defensePower(state, planet)) + '.');
     });
     add(main, button('Poslat posilu / mise', () => { ui.armyTab = 'missions'; switchTab('army'); }, 'primary'));
+  }
+  if (state.pendingSecession) {
+    const planet = state.planets.find(pl => pl.id === state.pendingSecession.planetId);
+    const warn = card(c, '⚠ Hrozí odtržení kolonie');
+    liveText(warn, '', () => 'Kolonie ' + (planet ? planet.name : '?') +
+      ' vyhlásí nezávislost za ' + fmtTime(state.pendingSecession.remainingSec) +
+      ' (' + state.pendingSecession.reason + '). Zasáhni, nebo vznikne nová rasa.');
+    const btns = add(warn, node('div', 'btn-row'));
+    add(btns, button('Autonomie a investice (400 Naq / 250 Tri)', () => {
+      const r = GameCore.interveneSecession(state, 'autonomy');
+      runAction(r, r.ok ? r.text : '');
+    }, 'primary'));
+    add(btns, button('Poslat posádku (30 energie)', () => {
+      const r = GameCore.interveneSecession(state, 'garrison');
+      runAction(r, r.ok ? r.text : '');
+    }));
+  }
+  if (state.newRaces && state.newRaces.length) {
+    const nr = card(c, 'Nové rasy');
+    state.newRaces.forEach(r => {
+      const faction = state.aiFactions.find(f => f.raceId === r.id);
+      row(nr, r.name, r.originLabel + ' · domov ' + r.home +
+        (faction ? ' · ' + GameCore.DIPLOMACY_STATES[faction.status] + ', vztah ' + faction.relation : ''));
+    });
+    add(nr, button('Diplomacie a žebříček', () => { ui.aiTab = 'diplomacy'; switchTab('ai'); }, 'primary'));
   }
   renderCampaignHome(c);
   if (state.missions && state.missions.length) {
@@ -587,6 +632,11 @@ function renderHome() {
     const h = data[galaxy];
     row(heg, galaxy, 'ty ' + h.player + ' · AI ' + h.ai + ' · volné ' + h.neutral + ' (z ' + h.total + ')');
   });
+  const ranking = GameCore.raceRanking(state, 'score');
+  const rankCard = card(c, 'Žebříček ras');
+  row(rankCard, 'Tvoje pořadí', ranking.playerRank + ' z ' + ranking.total);
+  row(rankCard, 'Vede', ranking.leader ? ranking.leader.name + ' (' + fmt(ranking.leader.score) + ' bodů)' : '—');
+  add(rankCard, button('Otevřít žebříček', () => { ui.aiTab = 'ranking'; switchTab('ai'); }, 'primary'));
   const anomalies = card(c, 'Anomálie a expedice');
   add(anomalies, node('p', 'muted', 'Vyšli lodě na expedici: kořist, fragmenty, výzkum, ale i piráti a pasti.'));
   state.anomalies.forEach(a => {
@@ -992,16 +1042,55 @@ function renderBuildings() {
   c.replaceChildren();
   const mine = GameCore.playerPlanets(state);
   if (!mine.some(p => p.id === ui.buildingPlanetId)) ui.buildingPlanetId = mine[0] ? mine[0].id : 'home';
+
+  /* Přehled všech front na všech planetách najednou. */
+  const overview = card(c, 'Fronty staveb – všechny planety');
+  const storage = GameCore.storageStatus(state);
+  row(overview, 'Sklad Naquadahu', fmt(storage.naquadah.amount) + ' / ' + fmt(storage.naquadah.capacity) +
+    (storage.naquadah.almostFull ? ' ⚠ téměř plný' : ''));
+  row(overview, 'Sklad Trinia', fmt(storage.trinium.amount) + ' / ' + fmt(storage.trinium.capacity) +
+    (storage.trinium.almostFull ? ' ⚠ téměř plný' : ''));
+  if (storage.warning) add(overview, node('p', 'locked-text',
+    'Přebytek produkce nad strop skladu propadá. Postav nebo vylepši sklad (na obchodní planetě +50 %).'));
+  GameCore.allBuildQueues(state).forEach(q => {
+    const specName = q.spec ? GameCore.PLANET_SPECS[q.spec].name : 'bez specializace';
+    row(overview, q.name + ' · ' + specName,
+      'pole ' + q.fields.used + '/' + q.fields.capacity +
+      ' · energie ' + q.energy.supply + '/' + q.energy.use +
+      (q.energy.deficit ? ' ⚠ deficit' : '') +
+      ' · dnes ' + q.buildsToday + '/' + q.dailyLimit);
+    if (q.queue.length) q.queue.forEach(item => {
+      liveText(overview, 'muted', () => '  ' + (item.active ? 'Staví se: ' : 'Ve frontě: ') +
+        item.name + ' – zbývá ' + fmtTime(item.remainingSec));
+    });
+    else add(overview, node('p', 'muted', '  Žádná stavba neběží.'));
+  });
+  add(overview, button('Vylepšit vše dostupné na všech planetách', () => {
+    const r = GameCore.upgradeAllBuildings(state);
+    runAction(r, r.ok ? r.text : '');
+  }, 'primary'));
+
   chips(c, mine.map(p => ({ label: p.name, value: p.id })), ui.buildingPlanetId,
     id => { ui.buildingPlanetId = id; renderBuildings(); });
   const planet = mine.find(p => p.id === ui.buildingPlanetId);
   if (!planet) return;
-  const today = new Date();
-  const dayKey = today.getFullYear() + '-' + (today.getMonth() + 1) + '-' + today.getDate();
-  const usedToday = planet.buildDay === dayKey ? planet.buildsToday : 0;
-  const head = card(c, planet.name);
+  const fields = GameCore.planetFields(planet);
+  const energy = GameCore.planetEnergy(planet);
+  const breakdown = GameCore.planetProductionBreakdown(state, planet.id);
+  const head = card(c, planet.name + (planet.spec ? ' · ' + GameCore.PLANET_SPECS[planet.spec].name : ' · bez specializace'));
   row(head, 'Obyvatelé', fmt1(planet.population) + ' / ' + fmt(GameCore.housingCapacity(state, planet)) + ' tis.');
-  row(head, 'Stavby dnes', usedToday + ' / ' + GameCore.DAILY_BUILD_LIMIT);
+  row(head, 'Pole pro budovy', fields.used + ' / ' + fields.capacity + ' (volných ' + fields.free + ')' +
+    (fields.overLimit ? ' – přes limit, další stavby až po zbourání nebo růstu obyvatel' : ''));
+  row(head, 'Energie planety', 'dodávka ' + energy.supply + ' / spotřeba ' + energy.use +
+    (energy.deficit ? ' ⚠ deficit, produkce ×' + fmt1(energy.factor) : ' (přebytek ' + energy.balance + ')'));
+  row(head, 'Produkce planety', '+' + fmt1(breakdown.naquadah) + ' Naq/min · +' + fmt1(breakdown.trinium) + ' Tri/min');
+  const f = breakdown.factors;
+  add(head, node('p', 'muted', 'Rozpad produkce: základ ' + fmt1(f.baseNaquadah) + ' Naq / ' + fmt1(f.baseTrinium) +
+    ' Tri · brána ×' + fmt1(f.gate) + ' · bonus planety ×' + fmt1(f.planetBonus) +
+    ' · hrdina ×' + fmt1(f.hero) + ' · specializace ×' + fmt1(f.specialization) +
+    ' · energie ×' + fmt1(f.energy) + ' · rasa ×' + fmt1(f.race) +
+    ' · výzkum ×' + fmt1(f.research) + ' · doktrína ×' + fmt1(f.doctrine) +
+    ' · morálka ×' + fmt1(f.morale) + '.'));
   if (planet.buildQueue.length) {
     planet.buildQueue.forEach((item, i) => {
       liveText(head, '', () => (i === 0 ? 'Staví se: ' : 'Ve frontě: ') +
@@ -1010,35 +1099,82 @@ function renderBuildings() {
     });
   } else add(head, node('p', 'muted', 'Žádná stavba neběží.'));
 
+  /* Specializace planety: první volba zdarma, změna za suroviny a cooldown. */
+  const specCard = card(c, 'Specializace planety – ' + planet.name);
+  add(specCard, node('p', 'muted', 'První volba je zdarma. Změna stojí ' + GameCore.SPEC_CHANGE_COST.naquadah +
+    ' Naq a ' + GameCore.SPEC_CHANGE_COST.trinium + ' Tri a má cooldown ' +
+    fmtTime(GameCore.SPEC_COOLDOWN_SEC) + '.'));
+  if (planet.specCooldownSec > 0)
+    liveText(specCard, 'muted', () => 'Další změna specializace za ' + fmtTime(planet.specCooldownSec) + '.');
+  GameCore.PLANET_SPEC_KEYS.forEach(specId => {
+    const def = GameCore.PLANET_SPECS[specId];
+    const line = add(specCard, node('div', 'row'));
+    add(line, node('span', '', def.name + (planet.spec === specId ? ' · aktivní' : '') +
+      ' – ' + def.desc + ' Postih: ' + def.penalty));
+    const b = button(planet.spec === specId ? 'Aktivní' : 'Zvolit', () => {
+      runAction(GameCore.setPlanetSpecialization(state, planet.id, specId),
+        'Planeta ' + planet.name + ' je nyní ' + def.name.toLowerCase() + '.');
+    }, planet.spec === specId ? '' : 'primary');
+    b.disabled = planet.spec === specId || planet.specCooldownSec > 0;
+    add(line, b);
+  });
+
+  /* Šablony a hromadné vylepšení pro tuto planetu. */
+  const templateCard = card(c, 'Šablony a hromadné vylepšení');
+  add(templateCard, node('p', 'muted', 'Šablona zařadí doporučené budovy podle polí, energie a surovin ' +
+    '(max 3 ve frontě, denní limit platí).'));
+  Object.keys(GameCore.BUILD_TEMPLATES).forEach(templateId => {
+    add(templateCard, button('Šablona: ' + GameCore.BUILD_TEMPLATES[templateId].name, () => {
+      const r = GameCore.applyBuildingTemplate(state, planet.id, templateId);
+      runAction(r, r.ok ? r.text : '');
+    }, 'primary'));
+  });
+  add(templateCard, button('Vylepšit vše dostupné na této planetě', () => {
+    const r = GameCore.upgradeAllBuildings(state, planet.id);
+    runAction(r, r.ok ? r.text : '');
+  }, 'primary'));
+
   const grid = add(c, node('div', 'grid'));
   GameCore.BUILDING_KEYS.forEach(key => {
     const def = GameCore.BUILDINGS[key];
     const level = planet.buildings[key] || 0;
-    const cost = GameCore.buildingCost(state, planet, key);
+    const preview = GameCore.buildingUpgradePreview(state, planet.id, key);
     const tile = add(grid, node('div', 'tile building-tile'));
     add(tile, svgIcon(key, 'tile-icon'));
-    add(tile, node('strong', '', def.name + ' · úroveň ' + level));
+    add(tile, node('strong', '', def.name + ' · úroveň ' + level +
+      (def.maxLevel ? ' / ' + def.maxLevel : '')));
     add(tile, node('span', 'muted', def.desc));
-    add(tile, node('p', '', 'Cena: ' + fmt(cost.naquadah) + ' Naq / ' + fmt(cost.trinium) + ' Tri · ' + fmtTime(cost.timeSec)));
-    const unlocked = GameCore.isBuildingUnlocked(state, key);
-    if (!unlocked) add(tile, node('p', 'locked-text', 'Zamčeno – vyzkoumej ' +
-      GameCore.TECH_BY_ID[def.requiresTech].name + ' ve Výzkumu.'));
+    add(tile, node('p', '', 'Další úroveň: ' + preview.effect));
+    add(tile, node('p', '', 'Cena: ' + fmt(preview.cost.naquadah) + ' Naq / ' + fmt(preview.cost.trinium) +
+      ' Tri · ' + fmtTime(preview.cost.timeSec) + ' · pole ' + preview.fields +
+      (def.energySupply ? ' · energie +' + def.energySupply : ' · spotřeba energie ' + (def.energyUse || 0))));
+    if (preview.blockedReason) add(tile, node('p', 'locked-text', preview.blockedReason));
     const b = button(level === 0 ? 'Postavit' : 'Vylepšit', () => {
       runAction(GameCore.startBuilding(state, planet.id, key),
         'Stavba zahájena: ' + def.name + ' na planetě ' + planet.name + '.');
     }, 'primary');
-    b.disabled = !unlocked || usedToday >= GameCore.DAILY_BUILD_LIMIT;
+    b.disabled = !!preview.blockedReason;
     add(tile, b);
+    if (level >= 1) {
+      add(tile, button('Zbourat úroveň', () => {
+        if (!window.confirm('Zbourat ' + def.name + ' na planetě ' + planet.name +
+            ' z úrovně ' + level + ' na ' + (level - 1) +
+            '? Uvolní se ' + preview.fields + ' pole a vrátí se část surovin.')) return;
+        const r = GameCore.demolishBuilding(state, planet.id, key);
+        runAction(r, r.ok ? def.name + ' zbourána na úroveň ' + r.level +
+          ', vráceno ' + r.added.naquadah + ' Naq a ' + r.added.trinium + ' Tri.' : '');
+      }));
+    }
   });
 
   if ((planet.buildings.researchLab || 0) >= 1) {
-    const specCard = card(c, 'Specializace laboratoře – ' + planet.name);
-    add(specCard, node('p', 'muted', 'Zaměření laboratoře zrychlí danou větev výzkumu (až +35 % podle úrovní ' +
+    const labCard = card(c, 'Specializace laboratoře – ' + planet.name);
+    add(labCard, node('p', 'muted', 'Zaměření laboratoře zrychlí danou větev výzkumu (až +35 % podle úrovní ' +
       'specializovaných laboratoří). Změna má cooldown 30 min.'));
-    row(specCard, 'Aktuální zaměření', planet.labSpec ? GameCore.TECH_BRANCHES[planet.labSpec].name : 'žádné');
+    row(labCard, 'Aktuální zaměření', planet.labSpec ? GameCore.TECH_BRANCHES[planet.labSpec].name : 'žádné');
     if (planet.labSpecCooldownSec > 0)
-      liveText(specCard, 'muted', () => 'Další změna za ' + fmtTime(planet.labSpecCooldownSec) + '.');
-    chips(specCard, [
+      liveText(labCard, 'muted', () => 'Další změna za ' + fmtTime(planet.labSpecCooldownSec) + '.');
+    chips(labCard, [
       { label: 'Žádné', value: '' },
       { label: 'Vojenská', value: 'military' },
       { label: 'Ekonomická', value: 'economy' },
@@ -1551,12 +1687,37 @@ function renderAi() {
   chips(c, [
     { label: 'Diplomacie', value: 'diplomacy' },
     { label: 'Obchod', value: 'trade' },
+    { label: 'Žebříček', value: 'ranking' },
     { label: 'Zprávy', value: 'messages' }
   ], ui.aiTab, tab => { ui.aiTab = tab; renderAi(); });
   if (ui.aiTab === 'trade') renderTrade(c);
+  else if (ui.aiTab === 'ranking') renderRanking(c);
   else if (ui.aiTab === 'messages') renderMessages(c);
   else renderDiplomacy(c);
 }
+
+function renderRanking(c) {
+  const head = card(c, 'Žebříček ras');
+  add(head, node('p', 'muted', 'Všech ras (16 původních + nově vzniklé) podle celkového skóre z planet a obyvatel, armády, ' +
+    'výzkumu a ekonomiky. Šipka ukazuje změnu pořadí od minulého snapshotu.'));
+  chips(head, Object.keys(GameCore.RANKING_SORTS).map(k => ({
+    label: GameCore.RANKING_SORTS[k], value: k
+  })), ui.rankingSort, sort => { ui.rankingSort = sort; renderAi(); });
+  const ranking = GameCore.raceRanking(state, ui.rankingSort);
+  row(head, 'Tvoje pořadí', ranking.playerRank + ' z ' + ranking.total);
+  row(head, 'Vede', ranking.leader ? ranking.leader.name : '—');
+  ranking.rows.forEach(r => {
+    const line = add(head, node('div', 'row' + (r.isPlayer ? ' selected-card' : '')));
+    const trend = r.trend > 0 ? ' ▲' + r.trend : r.trend < 0 ? ' ▼' + Math.abs(r.trend) : ' –';
+    add(line, node('span', '', r.rank + '. ' + r.name + (r.isPlayer ? ' (ty)' : '') + trend));
+    add(line, node('strong', '', fmt(r.score) + ' b.'));
+    add(head, node('p', 'muted', '  planety ' + r.planets + ' · obyvatelé ' + fmt(r.population) +
+      ' tis. · armáda ' + fmt(r.army) + ' · výzkum ' + r.research +
+      ' · ekonomika ' + fmt(r.economy) +
+      (ui.rankingSort !== 'score' ? ' · celkové pořadí ' + r.scoreRank + '.' : '')));
+  });
+}
+
 function renderMessages(c) {
   const messages = card(c, 'Zprávy a nabídky');
   if (!state.messages.length) add(messages, node('p', 'muted', 'Zatím žádné zprávy. AI rasy se ozvou samy.'));
@@ -1676,6 +1837,22 @@ function renderDiplomacy(c) {
     add(tags, node('span', 'tag ' + (faction.status === 'war' ? 'ai' : faction.status === 'alliance' || faction.status === 'trade' ? 'player' : 'neutral'),
       GameCore.DIPLOMACY_STATES[faction.status]));
     add(tags, node('span', 'tag', planets + ' planet · síla ' + fmt(faction.power)));
+    const newRace = state.newRaces ? state.newRaces.find(r => r.id === faction.raceId) : null;
+    if (newRace) {
+      add(tags, node('span', 'tag player', 'nová rasa'));
+      add(cardEl, node('p', 'muted', 'Vznik: ' + newRace.originLabel + ' · domov ' + newRace.home +
+        ' · povaha: agrese ' + Math.round(newRace.aggression * 100) + ' %, těžba ×' + fmt1(newRace.mining) +
+        ', armáda ×' + fmt1(newRace.army) + ', výzkum ×' + fmt1(newRace.research) + '.'));
+      const supportBtns = add(cardEl, node('div', 'btn-row'));
+      [['Uznat nezávislost', 'recognize'], ['Darovat 300 Naq / 200 Tri', 'gift'],
+       ['Spojenectví', 'alliance'], ['Požadovat tribut', 'tribute'], ['Potlačit (válka)', 'suppress']
+      ].forEach(([label, action]) => {
+        add(supportBtns, button(label, () => {
+          const r = GameCore.supportNewRace(state, faction.raceId, action);
+          runAction(r, r.ok ? r.text : '');
+        }, action === 'suppress' ? 'danger-btn' : 'primary'));
+      });
+    }
     const aiRes = faction.research || { military:0, economy:0, exploration:0 };
     const aheadBy = GameCore.aiResearchTotal(faction) - GameCore.playerResearchTotal(state);
     add(cardEl, node('p', 'muted', 'Výzkum AI: celkem ' + GameCore.aiResearchTotal(faction) +

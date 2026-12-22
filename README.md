@@ -1,7 +1,7 @@
 # Stellar Command – Velení SGC
 
 Česká browserová strategická hra ve světě Hvězdné brány, inspirovaná SGWG
-(Stargate Webgame) a přizpůsobená na mobil. Aktuální verze **26**.
+(Stargate Webgame) a přizpůsobená na mobil. Aktuální verze **27**.
 
 ## Spuštění
 - Node.js 18 nebo novější
@@ -150,6 +150,36 @@
   varování sklizní a převorů na Domů, ovládání ťukáním a +/−.
 - **Save:** nový klíč v26, migrace z v25 i starších zachová postup;
   Atlantis dobytá už ve v25 etapu I rovnou odemkne.
+
+## Verze 27 – stavby do hloubky, žebříček a nové rasy
+- **Specializace planet:** těžební/vojenská/výzkumná/obchodní, bonus i postih,
+  první volba zdarma, změna za suroviny a cooldown. Počítá se do produkce,
+  vědy a vědců, výroby jednotek, obrany, obchodních tras, cen a skladů.
+- **Pole a energie:** planeta má omezená pole podle typu a obyvatel (plná
+  planeta blokuje stavbu s důvodem, elektrárnu lze stavět vždy), budovy
+  spotřebovávají energii a deficit skutečně snižuje produkci planety.
+  Planety přes limit po migraci o nic nepřijdou.
+- **Sklady:** nová budova sklad, strop surovin, přebytek produkce propadá,
+  varování při téměř plném skladu; zásoby nad stropem se při migraci nemaží.
+- **Přehled front všech planet, šablony** výzkumná/těžební/vojenská a
+  **hromadné vylepšení** podle polí, energie a surovin. **Bourání** uvolní
+  pole a vrátí část surovin, kritické budovy chráněné.
+- **Rozpad produkce** (základ, brána, bonus planety, hrdina, specializace,
+  energie, rasa, výzkum, doktrína, morálka) a náhled další úrovně budovy.
+- **Unikátní budovy:** štítový generátor jen na Atlantis, antický archiv
+  (věda +12 %/úroveň) a obranná platforma. AI staví se specializací
+  a respektuje pole a energii.
+- **Žebříček ras** v AI → Žebříček i stručně na Domů: celkové skóre
+  z planet a obyvatel, armády, výzkumu a ekonomiky, řazení podle kategorií,
+  hráč zvýrazněný, trend pořadí ze snapshotu.
+- **Vznik nových ras** (max +6, cooldown): kolonie vyhlásí nezávislost
+  (jen po varování a s možností zásahu; domov a Atlantis nikdy), frakce se
+  odtrhne od AI (Svobodní Jaffové, Tok'ra, Wraithský klan, Ori konvertité),
+  planeta osvobozená od Ori/Wraithů nebo rasa objevená expedicí. Nová rasa
+  má jméno, barvu, původ, povahu a bonusy, domovskou planetu a AI řízení
+  jako ostatní; hráč ji může uznat, obdarovat, spojit se s ní, žádat tribut
+  nebo ji potlačit.
+- **Save:** nový klíč v27, migrace z v26 i starších zachová postup.
 
 ## Nasazení
 Projekt je připraven pro Render jako Node web service (`render.yaml`, free plan).
