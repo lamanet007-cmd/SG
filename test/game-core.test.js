@@ -2,64 +2,267 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Core = require('../public/game-core.js');
-const defaults = require('../public/data.json');
-function fresh(){return Core.createInitialState(defaults);}
-test('produkce odpovídá hodnotám v konfiguraci',()=>{
- const s=fresh();Core.tickProduction(s);
- assert.equal(s.resources.naquadah,1002);assert.equal(s.resources.trinium,501);
+const config = require('../public/data.json');
+
+const T0 = new Date('2026-12-22T10:00:00').getTime();
+function fresh(raceId) {
+  const s = Core.createInitialState(config, T0);
+  if (raceId) Core.chooseRace(s, raceId);
+  return s;
+}
+const seqRng = values => { let i = 0; return () => values[Math.min(i++, values.length - 1)]; };
+
+test('výběr rasy: 16 ras, bonusy, AI frakce bez hráče', () => {
+  assert.equal(Core.RACES.length, 16);
+  const s = fresh();
+  assert.equal(s.needsRaceChoice, true);
+  assert.equal(Core.chooseRace(s, 'goauld').ok, true);
+  assert.equal(s.needsRaceChoice, false);
+  assert.equal(s.aiFactions.length, 15);
+  assert.ok(!s.aiFactions.some(f => f.raceId === 'goauld'));
+  /* Chulak drželi Goa'uldi jako AI – po výběru rasy je neutrální. */
+  assert.equal(s.planets.find(p => p.id === 'chulak').status, 'neutral');
+  assert.equal(Core.chooseRace(s, 'neexistuje').ok, false);
 });
-test('validace uložené pozice opraví chybějící a záporná data',()=>{
- const s=Core.normalizeState(defaults,{resources:{naquadah:-99},fleets:[{id:1,units:{drone:-5}}]});
- assert.equal(s.resources.naquadah,1000);assert.equal(s.fleets[0].units.drone,0);
- assert.equal(s.fleets.length,3);
+
+test('bonus rasy ovlivní produkci (Replikátoři těží víc než Noxové)', () => {
+  const rep = fresh('replicator');
+  const nox = fresh('nox');
+  assert.ok(Core.productionPerMinute(rep).naquadah > Core.productionPerMinute(nox).naquadah);
 });
-test('vylepšení budovy strhne cenu a zvýší úroveň',()=>{
- const s=fresh();const r=Core.upgradeBuilding(s,'mineNaquadah');
- assert.equal(r.ok,true);assert.equal(s.buildings.mineNaquadah.level,2);
- assert.equal(s.resources.naquadah,940);
+
+test('3 galaxie a hegemonie', () => {
+  const s = fresh('earth');
+  const heg = Core.hegemony(s);
+  assert.deepEqual(Object.keys(heg).sort(), ['Ida', 'Mléčná dráha', 'Pegasus']);
+  assert.equal(heg['Mléčná dráha'].player, 1);
+  assert.ok(heg['Pegasus'].ai >= 1);
 });
-test('výroba odečte suroviny a po čase přidá jednotky do rezervy',()=>{
- const s=fresh();assert.equal(Core.recruitUnit(s,'drone',2).ok,true);
- for(let i=0;i<20;i++)Core.tickProduction(s);
- assert.equal(s.reserveUnits.drone,2);assert.equal(s.queue.length,0);
+
+test('kolonizace: cena, osadníci ze zdrojové planety, počáteční budovy', () => {
+  const s = fresh('earth');
+  const home = s.planets.find(p => p.id === 'home');
+  const beforePop = home.population;
+  const r = Core.colonizePlanet(s, 'abydos', 'home', 10);
+  assert.equal(r.ok, true);
+  const abydos = s.planets.find(p => p.id === 'abydos');
+  assert.equal(abydos.status, 'owned');
+  assert.equal(abydos.population, 10);
+  assert.equal(home.population, beforePop - 10);
+  assert.equal(s.resources.naquadah, 1200 - 500);
+  assert.equal(s.resources.trinium, 650 - 250);
+  assert.equal(abydos.buildings.mineNaquadah, 1);
 });
-test('výzkum zvyšuje bojovou sílu',()=>{
- const s=fresh();const before=Core.fleetPower(s.fleets[0],s.research);
- assert.equal(Core.applyResearch(s,'weapons').ok,true);
- assert.ok(Core.fleetPower(s.fleets[0],s.research)>before);
+
+test('kolonizace odmítne AI planetu, nedostatek surovin i moc osadníků', () => {
+  const s = fresh('earth');
+  assert.equal(Core.colonizePlanet(s, 'chulak', 'home', 10).ok, false); // AI planeta
+  assert.equal(Core.colonizePlanet(s, 'abydos', 'home', 45).ok, false); // moc osadníků
+  s.resources.naquadah = 0;
+  assert.equal(Core.colonizePlanet(s, 'abydos', 'home', 10).ok, false); // suroviny
 });
-test('vítězství zaznamená kořist a ztráty jednotek',()=>{
- const s=fresh();const r=Core.resolveBattle(s,1,'Země',5);
- assert.equal(r.ok,true);assert.equal(r.won,true);
- assert.equal(s.resources.naquadah,1200);assert.equal(s.battleLogs.length,1);
+
+test('budovy: cena roste, fronta, dokončení po čase, denní limit', () => {
+  const s = fresh('earth');
+  const home = s.planets.find(p => p.id === 'home');
+  const cost1 = Core.buildingCost(s, home, 'mineNaquadah');
+  assert.equal(Core.startBuilding(s, 'home', 'mineNaquadah', T0).ok, true);
+  assert.equal(s.resources.naquadah, 1200 - cost1.naquadah);
+  assert.equal(home.buildQueue.length, 1);
+  Core.tick(s, T0 + (cost1.timeSec + 5) * 1000, () => 0.99);
+  assert.equal(home.buildings.mineNaquadah, 2);
+  assert.equal(home.buildQueue.length, 0);
+  const cost2 = Core.buildingCost(s, home, 'mineNaquadah');
+  assert.ok(cost2.naquadah > cost1.naquadah);
+  /* Denní limit 5: už 1 použita, další 4 projdou, 6. ne. */
+  s.resources.naquadah = 100000; s.resources.trinium = 100000;
+  home.buildQueue = [];
+  for (let i = 0; i < 4; i++) {
+    assert.equal(Core.startBuilding(s, 'home', 'housing', T0).ok, true);
+    home.buildQueue = []; // frontu vyprázdníme, testujeme jen limit
+  }
+  assert.equal(Core.startBuilding(s, 'home', 'housing', T0).ok, false);
 });
-test('neplatná nebo prázdná flotila nemůže zaútočit',()=>{
- const s=fresh();s.fleets[0].units.drone=0;
- assert.equal(Core.resolveBattle(s,1,'Mars',100).ok,false);
+
+test('produkce a offline dopočítání se stropem', () => {
+  const s = fresh('earth');
+  const before = s.resources.naquadah;
+  Core.tick(s, T0 + 10 * 60 * 1000, () => 0.99); // 10 minut
+  assert.ok(s.resources.naquadah > before);
+  const s2 = fresh('earth');
+  Core.tick(s2, T0 + 100 * 3600 * 1000, () => 0.99); // 100 hodin → strop 8 h
+  const prod = Core.productionPerMinute(s2);
+  const maxGain = prod.naquadah * 8 * 60 + 1;
+  assert.ok(s2.resources.naquadah - 1200 <= maxGain);
 });
-test('nasazení rezervních jednotek respektuje dostupný počet',()=>{
- const s=fresh();s.reserveUnits.cruiser=2;
- assert.equal(Core.deployUnit(s,'cruiser',3,1).ok,false);
- assert.equal(Core.deployUnit(s,'cruiser',2,1).ok,true);
- assert.equal(s.fleets[0].units.cruiser,2);
+
+test('výroba armády: fronta, kapacita, žold', () => {
+  const s = fresh('earth');
+  assert.equal(Core.recruitUnit(s, 'infantry', 10).ok, true);
+  assert.equal(s.unitQueue.length, 1);
+  Core.tick(s, T0 + 10 * 20 * 1000 + 1000, () => 0.99);
+  assert.equal(s.reserveUnits.infantry, 20); // 10 startovních + 10 vyrobených
+  assert.ok(Core.upkeepPerMinute(s) > 0);
+  /* Kapacita loděnice: start 5 + 15 = 20, univerzálové 2 → 30 lodí neprojde. */
+  s.resources.naquadah = 100000; s.resources.trinium = 100000;
+  assert.equal(Core.recruitUnit(s, 'ship', 30).ok, false);
 });
-test('neutrální planetu lze kolonizovat a zaplatí se cena',()=>{
- const s=fresh();const p=s.galaxy.find(x=>x.id==='peg-atlantis');
- assert.equal(Core.colonizePlanet(s,p.id).ok,true);
- assert.equal(p.status,'owned');assert.equal(p.owner,'SGC');
- assert.equal(s.resources.naquadah,500);assert.equal(s.resources.trinium,250);
+
+test('přesun jednotek do flotily a zpět', () => {
+  const s = fresh('earth');
+  assert.equal(Core.deployUnit(s, 'infantry', 5, 1).ok, true);
+  assert.equal(s.fleets[0].units.infantry, 5);
+  assert.equal(Core.deployUnit(s, 'infantry', 99, 1).ok, false);
+  assert.equal(Core.deployUnit(s, 'infantry', 5, 1, 'back').ok, true);
+  assert.equal(s.fleets[0].units.infantry, 0);
 });
-test('kolonizace odmítne nepřátelskou planetu i nedostatek zdrojů',()=>{
- const s=fresh();
- assert.equal(Core.colonizePlanet(s,'co-chu').ok,false);
- s.resources.naquadah=0;
- assert.equal(Core.colonizePlanet(s,'peg-atlantis').ok,false);
+
+test('výzkum: cena, úroveň, vliv na sílu flotily', () => {
+  const s = fresh('earth');
+  Core.deployUnit(s, 'universal', 2, 1);
+  const before = Core.fleetPower(s, s.fleets[0]);
+  assert.equal(Core.applyResearch(s, 'weapons').ok, true);
+  assert.equal(s.research.weapons.level, 1);
+  assert.ok(Core.fleetPower(s, s.fleets[0]) > before);
+  assert.equal(Core.applyResearch(s, 'nesmysl').ok, false);
 });
-test('vítězství připojí nepřátelskou planetu a stav přežije normalizaci',()=>{
- const s=fresh();s.fleets[0].units.battleship=5;
- const result=Core.resolveBattle(s,1,'Chulak',100);
- assert.equal(result.won,true);
- assert.equal(s.galaxy.find(x=>x.name==='Chulak').status,'owned');
- const loaded=Core.normalizeState(defaults,s);
- assert.equal(loaded.galaxy.find(x=>x.name==='Chulak').status,'owned');
+
+test('průzkum odhalí obranu za energii', () => {
+  const s = fresh('earth');
+  const chulak = s.planets.find(p => p.id === 'chulak');
+  assert.equal(chulak.scouted, false);
+  const energyBefore = s.resources.energy;
+  const r = Core.scoutPlanet(s, 'chulak');
+  assert.equal(r.ok, true);
+  assert.equal(r.defensePower, chulak.defensePower);
+  assert.ok(s.resources.energy < energyBefore);
+});
+
+test('útok se strategií: vítězství připojí planetu, ztráty a kořist', () => {
+  const s = fresh('earth');
+  s.fleets[0].units.ship = 10;
+  const naqBefore = s.resources.naquadah;
+  const r = Core.attackPlanet(s, 'chulak', 1, 'envelop', () => 0.5);
+  assert.equal(r.ok, true);
+  assert.equal(r.won, true);
+  assert.equal(s.planets.find(p => p.id === 'chulak').status, 'owned');
+  assert.ok(s.resources.naquadah > naqBefore);
+  assert.equal(s.battleLogs.length, 1);
+  assert.equal(s.battleLogs[0].strategy, 'Sevření');
+});
+
+test('útok prázdnou flotilou a na neutrální planetu nejde', () => {
+  const s = fresh('earth');
+  assert.equal(Core.attackPlanet(s, 'chulak', 1, 'envelop', () => 0.5).ok, false);
+  s.fleets[0].units.ship = 5;
+  assert.equal(Core.attackPlanet(s, 'abydos', 1, 'envelop', () => 0.5).ok, false);
+});
+
+test('AI tah kolonizuje neutrální planetu', () => {
+  const s = fresh('earth');
+  const neutralBefore = s.planets.filter(p => p.status === 'neutral').length;
+  /* rng: frakce 0, roll 0.1 → kolonizace, planeta 0 */
+  Core.aiTurn(s, seqRng([0, 0.1, 0]));
+  assert.equal(s.planets.filter(p => p.status === 'neutral').length, neutralBefore - 1);
+  assert.ok(s.messages.length >= 1);
+});
+
+test('AI tah pošle obchodní nabídku, přijetí i odmítnutí funguje', () => {
+  const s = fresh('earth');
+  /* rng: frakce 0, roll 0.65 → obchod, giveNaq ano */
+  Core.aiTurn(s, seqRng([0, 0.65, 0.1]));
+  const offer = s.messages.find(m => m.offer && m.status === 'pending');
+  assert.ok(offer);
+  s.resources.trinium = 500;
+  const naqBefore = s.resources.naquadah;
+  assert.equal(Core.acceptOffer(s, offer.id).ok, true);
+  assert.ok(s.resources.naquadah > naqBefore);
+  assert.equal(Core.acceptOffer(s, offer.id).ok, false); // podruhé už ne
+  Core.aiTurn(s, seqRng([0, 0.65, 0.9]));
+  const offer2 = s.messages.find(m => m.offer && m.status === 'pending');
+  assert.ok(offer2);
+  assert.equal(Core.declineOffer(s, offer2.id).ok, true);
+  assert.equal(offer2.status, 'declined');
+});
+
+test('vlastní směna surovin s poplatkem', () => {
+  const s = fresh('earth');
+  const r = Core.exchange(s, 'naquadah', 100);
+  assert.equal(r.ok, true);
+  assert.equal(r.received, 65);
+  assert.equal(Core.exchange(s, 'naquadah', 999999).ok, false);
+});
+
+test('AI neútočí na hráče hned na začátku (ochranná lhůta)', () => {
+  const s = fresh('earth');
+  Core.colonizePlanet(s, 'abydos', 'home', 10);
+  s.ageSec = 60; // 1 minuta hry
+  for (let i = 0; i < 20; i++) Core.aiTurn(s, seqRng([0, 0.95, 0.01]));
+  assert.equal(s.pendingAttacks.length, 0);
+});
+
+test('migrace v19 → v20 zachová postup a nabídne výběr rasy', () => {
+  const old = {
+    version: 'v19',
+    resources: { naquadah: 3000, trinium: 1500, energy: 40, maxEnergy: 100 },
+    buildings: { mineNaquadah: { level: 3 }, barracks: { level: 2 } },
+    research: { weapons: { level: 2 }, shields: { level: 1 }, hyperdrive: { level: 0 } },
+    reserveUnits: { drone: 7, cruiser: 3, battleship: 1 },
+    fleets: [{ id: 1, name: 'Moje flotila', units: { drone: 2, cruiser: 0, battleship: 0 } }],
+    galaxy: [
+      { id: 'sol-earth', status: 'home', owner: 'SGC' },
+      { id: 'co-aby', status: 'owned', owner: 'SGC' },
+      { id: 'co-chu', status: 'hostile', owner: "Goa'uld" }
+    ],
+    techFragments: 9, battleLogs: [], anomalies: [{ id: 2 }]
+  };
+  const s = Core.normalizeState(config, old, T0);
+  assert.equal(s.version, 'v20');
+  assert.equal(s.needsRaceChoice, true);
+  assert.equal(s.resources.naquadah, 3000);
+  assert.equal(s.research.weapons.level, 2);
+  assert.equal(s.reserveUnits.infantry, 7);
+  assert.equal(s.reserveUnits.ship, 1);
+  assert.equal(s.fleets[0].units.infantry, 2);
+  assert.equal(s.planets.find(p => p.id === 'abydos').status, 'owned');
+  assert.equal(s.planets.find(p => p.id === 'chulak').status, 'ai');
+  assert.equal(s.planets.find(p => p.id === 'home').buildings.mineNaquadah, 3);
+  assert.equal(s.techFragments, 9);
+  assert.equal(s.anomalies.length, 1);
+  /* Po výběru rasy postup zůstává. */
+  Core.chooseRace(s, 'earth');
+  assert.equal(s.resources.naquadah, 3000);
+  assert.equal(Core.playerPlanets(s).length, 2);
+});
+
+test('normalizace poškozeného savu v20', () => {
+  const damaged = {
+    version: 'v20', raceId: 'earth',
+    resources: { naquadah: -50, trinium: 'abc', energy: 99999 },
+    morale: 500, planets: [{ id: 'home', status: 'owned', population: -3, buildings: { mineNaquadah: 99 } }],
+    reserveUnits: { infantry: -5, ship: 3 },
+    messages: [{ id: 1, title: 'x', offer: { give: { resource: 'zlato', amount: 5 }, want: { resource: 'naquadah', amount: 5 } }, status: 'pending' }],
+    unitQueue: [{ unit: 'nesmysl', amount: 5, remainingSec: 10 }]
+  };
+  const s = Core.normalizeState(config, damaged, T0);
+  assert.equal(s.resources.naquadah, 0);
+  assert.equal(s.morale, 100);
+  assert.equal(s.planets.find(p => p.id === 'home').status, 'home');
+  assert.equal(s.planets.find(p => p.id === 'home').buildings.mineNaquadah, 30);
+  assert.equal(s.reserveUnits.infantry, 0);
+  assert.equal(s.reserveUnits.ship, 3);
+  assert.equal(s.messages[0].offer, null);
+  assert.equal(s.unitQueue.length, 0);
+  assert.equal(s.aiFactions.length, 15);
+});
+
+test('save v20 přežije normalizaci (round-trip)', () => {
+  const s = fresh('asgard');
+  Core.colonizePlanet(s, 'athos', 'home', 10);
+  Core.recruitUnit(s, 'infantry', 5);
+  const loaded = Core.normalizeState(config, JSON.parse(JSON.stringify(s)), T0);
+  assert.equal(loaded.raceId, 'asgard');
+  assert.equal(loaded.planets.find(p => p.id === 'athos').status, 'owned');
+  assert.equal(loaded.unitQueue.length, 1);
+  assert.equal(loaded.needsRaceChoice, false);
 });

@@ -1,45 +1,10 @@
 {
-  "version": "v19",
-  "resources": { "naquadah": 1000, "trinium": 500, "energy": 0, "maxEnergy": 100 },
-  "buildings": {
-    "mineNaquadah": { "level": 1, "costNaquadah": 60, "costTrinium": 20, "baseProd": 2 },
-    "mineTrinium": { "level": 1, "costNaquadah": 80, "costTrinium": 40, "baseProd": 1 },
-    "solarPlant": { "level": 1, "costNaquadah": 50, "costTrinium": 30, "baseEnergy": 20 },
-    "hangar": { "level": 1, "costNaquadah": 200, "costTrinium": 100, "slots": 2 },
-    "barracks": { "level": 1, "costNaquadah": 150, "costTrinium": 80, "slots": 1 },
-    "researchLab": { "level": 1, "costNaquadah": 300, "costTrinium": 150 }
-  },
-  "research": {
-    "weapons": { "level": 0, "costNaquadah": 100, "costTrinium": 50 },
-    "shields": { "level": 0, "costNaquadah": 120, "costTrinium": 60 },
-    "hyperdrive": { "level": 0, "costNaquadah": 250, "costTrinium": 200 }
-  },
-  "units": {
-    "drone": { "costNaquadah": 50, "costTrinium": 20, "buildTime": 10, "attack": 10, "defense": 5 },
-    "cruiser": { "costNaquadah": 150, "costTrinium": 80, "buildTime": 30, "attack": 35, "defense": 25 },
-    "battleship": { "costNaquadah": 400, "costTrinium": 250, "buildTime": 90, "attack": 100, "defense": 80 }
-  },
-  "fleets": [
-    { "id": 1, "name": "Hlavní flotila", "tactic": "standard", "units": { "drone": 2, "cruiser": 0, "battleship": 0 } },
-    { "id": 2, "name": "Úderná jednotka", "tactic": "aggressive", "units": { "drone": 0, "cruiser": 0, "battleship": 0 } },
-    { "id": 3, "name": "Obranný štít", "tactic": "retreat", "units": { "drone": 0, "cruiser": 0, "battleship": 0 } }
-  ],
-  "reserveUnits": { "drone": 0, "cruiser": 0, "battleship": 0 },
-  "queue": [],
-  "galaxy": [
-    { "id": "sol-earth", "system": "Sol", "name": "Země", "x": 2, "y": 2, "desc": "Domovský svět SGC.", "power": 0, "status": "home", "owner": "SGC", "type": "mateřská planeta" },
-    { "id": "peg-atlantis", "system": "Pegasus", "name": "Atlantis", "x": 6, "y": 1, "desc": "Starověké město na oceánské planetě.", "power": 90, "status": "neutral", "owner": "", "type": "městská základna" },
-    { "id": "co-aby", "system": "Kolos", "name": "Abydos", "x": 4, "y": 4, "desc": "Pouštní svět se starověkými ruinami.", "power": 120, "status": "neutral", "owner": "", "type": "kolonie" },
-    { "id": "co-chu", "system": "Kolos", "name": "Chulak", "x": 1, "y": 5, "desc": "Bývalá goa'uldská pevnost.", "power": 350, "status": "hostile", "owner": "Goa'uld", "type": "vojenská základna" },
-    { "id": "peg-sat", "system": "Pegasus", "name": "Sateda", "x": 7, "y": 4, "desc": "Ruiny civilizace válečníků.", "power": 260, "status": "hostile", "owner": "Wraithové", "type": "kolonie" },
-    { "id": "ida-olli", "system": "Ida", "name": "Orilla", "x": 5, "y": 6, "desc": "Odlehlý svět s ložisky Trinia.", "power": 180, "status": "neutral", "owner": "", "type": "těžební svět" }
-  ],
+  "version": "v20",
+  "startingResources": { "naquadah": 1200, "trinium": 650, "energy": 60 },
+  "colonizeBase": { "naquadah": 500, "trinium": 250 },
   "anomalies": [
-    { "id": 1, "name": "Starověká pevnost", "desc": "Opuštěná základna plná trosek a technologií.", "rewardType": "techFragments", "rewardValue": 5 },
-    { "id": 2, "name": "Naleziště krystalů", "desc": "Zóna bohatá na volný naquadah v mlhovině.", "rewardType": "naquadah", "rewardValue": 500 },
-    { "id": 3, "name": "Anomální zóna", "desc": "Nestabilní prostor, který prověří posádku.", "rewardType": "trinium", "rewardValue": 150 }
-  ],
-  "battleLogs": [],
-  "techFragments": 0,
-  "lastSaved": null
+    { "id": 1, "name": "Starověká pevnost", "desc": "Opuštěná základna plná technologií.", "rewardType": "techFragments", "rewardValue": 5 },
+    { "id": 2, "name": "Naleziště krystalů", "desc": "Zóna bohatá na volný naquadah.", "rewardType": "naquadah", "rewardValue": 500 },
+    { "id": 3, "name": "Anomální zóna", "desc": "Nestabilní prostor prověří posádku.", "rewardType": "trinium", "rewardValue": 150 }
+  ]
 }
