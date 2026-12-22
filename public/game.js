@@ -1,5 +1,5 @@
 'use strict';
-/* Stellar Command v21 – mobilní UI. Logika je v game-core.js (GameCore). */
+/* Stellar Command v22 – mobilní UI, grafika A+B (brána + mapa). Logika v game-core.js, save klíč zůstává v21. */
 const SAVE_KEY = 'stellar_save_v21';
 const OLD_KEYS = ['stellar_save_v20', 'stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
 let state = null;
@@ -10,7 +10,7 @@ const ui = {
   colonizePlanetId: null, colonizeSourceId: 'home', settlers: 10,
   attackPlanetId: null, attackFleetId: 1, strategyId: 'envelop',
   recruitQty: { infantry: 10, universal: 2, ship: 1 }, deployFleetId: 1,
-  aiTab: 'diplomacy', marketResource: 'trinium', marketQty: 200, buyUnitQty: 5
+  aiTab: 'diplomacy', marketResource: 'trinium', marketQty: 200, buyUnitQty: 5, selectedPlanetId: null
 };
 const $ = id => document.getElementById(id);
 const fmt = n => Math.floor(Number(n) || 0).toLocaleString('cs-CZ');
@@ -67,6 +67,190 @@ function runAction(result, success) {
   return true;
 }
 
+/* ===== v22 grafika: barvy ras, ikony, brána, mapa (jen prezentace) ===== */
+const RACE_COLORS = { earth:'#38bdf8', goauld:'#f59e0b', wraith:'#a78bfa', tollan:'#2dd4bf',
+  optric:'#f472b6', aschen:'#94a3b8', genii:'#84cc16', travelers:'#fb923c', outcasts:'#ef4444',
+  asgard:'#cbd5e1', ancient:'#facc15', ori:'#e7c873', replicator:'#22d3ee', tokra:'#34d399',
+  jaffa:'#f97316', nox:'#4ade80' };
+function raceColor(raceId) { return RACE_COLORS[raceId] || '#38bdf8'; }
+function applyRaceAccent(race) {
+  if (!race) return;
+  document.documentElement.style.setProperty('--accent', raceColor(race.id));
+}
+const ICON_PATHS = {
+  home:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 4a5 5 0 1 0 0 10 5 5 0 0 0 0-10Z',
+  planets:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM3 15c6 3 12 3 18-3',
+  buildings:'M5 21V8l7-5 7 5v13M9 21v-6h6v6',
+  army:'M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6l7-3Z',
+  heroes:'M12 4l2.2 4.8L19 10l-3.5 3.4.8 4.9L12 16l-4.3 2.3.8-4.9L5 10l4.8-1.2L12 4Z',
+  ai:'M4 5h16v11H9l-5 4V5Z',
+  mineNaquadah:'M12 3l6 9-6 9-6-9 6-9ZM6 12h12',
+  mineTrinium:'M12 3l6 9-6 9-6-9 6-9ZM12 3v18',
+  powerPlant:'M13 2L5 13h6l-1 9 8-11h-6l1-9Z',
+  housing:'M4 11l8-7 8 7M6 10v10h12V10',
+  barracks:'M5 21V6l7-3 7 3v15M5 12h14M12 6v15',
+  shipyard:'M4 18l8-12 8 12M7 18h10M12 6v12',
+  researchLab:'M10 3h4M11 3v6l-5 9a2 2 0 0 0 2 3h8a2 2 0 0 0 2-3l-5-9V3',
+  stargate:'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16Zm0 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z',
+  research:'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm5 12l5 5',
+  infantry:'M12 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM6 21v-3a6 6 0 0 1 12 0v3',
+  universal:'M5 17l4-9 3 5 3-5 4 9M5 17h14',
+  ship:'M12 3c3 3 4 7 4 11l-4-2-4 2c0-4 1-8 4-11ZM8 18c-1 1-2 3-2 3M16 18c1 1 2 3 2 3'
+};
+function svgIcon(name, className) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('class', className || 'icon');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', ICON_PATHS[name] || ICON_PATHS.home);
+  path.setAttribute('fill', 'none');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '1.8');
+  path.setAttribute('stroke-linecap', 'round');
+  path.setAttribute('stroke-linejoin', 'round');
+  svg.appendChild(path);
+  return svg;
+}
+function reducedMotion() {
+  return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+function gateRing(className) {
+  const ring = node('div', 'gate-ring ' + (className || ''));
+  add(ring, node('div', 'gate-pool'));
+  for (let i = 0; i < 9; i++) {
+    const chevron = add(ring, node('span', 'chevron'));
+    chevron.style.transform = 'rotate(' + (i * 40) + 'deg) translateY(calc(var(--gate-size) / -2 + 7px))';
+    chevron.style.animationDelay = (i * 0.09) + 's';
+  }
+  return ring;
+}
+function showGateAnimation(label) {
+  const old = document.querySelector('.gate-overlay');
+  if (old) old.remove();
+  const overlay = add(document.body, node('div', 'gate-overlay'));
+  overlay.setAttribute('role', 'status');
+  add(overlay, gateRing('opening'));
+  add(overlay, node('div', 'gate-overlay-label', label));
+  window.setTimeout(() => overlay.remove(), reducedMotion() ? 250 : 1250);
+}
+function gateVisual(homePlanet, race, prod) {
+  const wrap = node('section', 'gate-hero card');
+  const stage = add(wrap, node('div', 'gate-stage'));
+  add(stage, gateRing(''));
+  const center = add(stage, node('div', 'gate-center'));
+  add(center, node('strong', '', homePlanet ? homePlanet.name : 'Domovský svět'));
+  add(center, node('span', '', race ? race.name : ''));
+  const heg = GameCore.hegemony(state);
+  let player = 0, total = 0;
+  Object.keys(heg).forEach(g => { player += heg[g].player; total += heg[g].total; });
+  const stats = add(wrap, node('div', 'gate-stats'));
+  [['Produkce', '+' + fmt1(prod.naquadah) + ' Naq/min'],
+   ['Hegemonie', total ? Math.round(player / total * 100) + ' %' : '—'],
+   ['Morálka', fmt(state.morale) + ' %']].forEach(pair => {
+    const item = add(stats, node('div', 'gate-stat'));
+    add(item, node('span', '', pair[0]));
+    add(item, node('strong', '', pair[1]));
+  });
+  return wrap;
+}
+const PLANET_POS = {
+  home:[18,18], tollana:[40,12], p3x797:[62,20], edora:[84,14], abydos:[24,42],
+  chulak:[47,38], dakara:[70,44], langara:[90,34], celestis:[34,57], kheb:[64,57],
+  atlantis:[20,20], sateda:[43,14], athos:[66,22], hoff:[86,16], genii:[30,45],
+  manaria:[55,41], m7g677:[79,47], orilla:[22,20], halla:[49,16], othala:[75,22],
+  'ida-prime':[34,47], taris:[65,45]
+};
+function planetOwnerColor(planet) {
+  if (planet.status === 'home' || planet.status === 'owned') return raceColor(state.raceId);
+  if (planet.status === 'neutral') return '#7dd3fc';
+  return raceColor(planet.ownerRaceId);
+}
+function galaxyMap(galaxy) {
+  const planets = state.planets.filter(p => p.galaxy === galaxy);
+  const wrap = node('section', 'card galaxy-map-card');
+  add(wrap, node('h3', '', 'Mapa galaxie: ' + galaxy));
+  const counts = { player:0, ai:0, neutral:0 };
+  planets.forEach(p => {
+    if (p.status === 'home' || p.status === 'owned') counts.player++;
+    else if (p.status === 'neutral') counts.neutral++;
+    else counts.ai++;
+  });
+  add(wrap, node('p', 'muted', 'Tvoje ' + counts.player + ' · AI ' + counts.ai + ' · neutrální ' +
+    counts.neutral + ' z ' + planets.length + '. Ťukni na planetu a její karta se otevře níže.'));
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 100 68');
+  svg.setAttribute('class', 'galaxy-map');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', 'Mapa galaxie ' + galaxy);
+  const pos = p => PLANET_POS[p.id] || [50, 34];
+  const bySector = {};
+  planets.forEach(p => { (bySector[p.sector] = bySector[p.sector] || []).push(p); });
+  const edges = [];
+  Object.keys(bySector).forEach(sector => {
+    const list = bySector[sector].slice().sort((a, b) => pos(a)[0] - pos(b)[0]);
+    for (let i = 1; i < list.length; i++) edges.push([list[i - 1], list[i]]);
+  });
+  const sectorHeads = Object.keys(bySector).map(s => bySector[s][0]);
+  for (let i = 1; i < sectorHeads.length; i++) edges.push([sectorHeads[i - 1], sectorHeads[i]]);
+  edges.forEach(pair => {
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    line.setAttribute('x1', pos(pair[0])[0]); line.setAttribute('y1', pos(pair[0])[1]);
+    line.setAttribute('x2', pos(pair[1])[0]); line.setAttribute('y2', pos(pair[1])[1]);
+    line.setAttribute('class', 'map-edge');
+    svg.appendChild(line);
+  });
+  planets.forEach(planet => {
+    const xy = pos(planet);
+    const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    group.setAttribute('class', 'map-node' + (ui.selectedPlanetId === planet.id ? ' selected' : ''));
+    group.setAttribute('tabindex', '0');
+    group.setAttribute('role', 'button');
+    group.setAttribute('aria-label', planet.name + ', ' + planetStatus(planet).label);
+    const halo = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    halo.setAttribute('cx', xy[0]); halo.setAttribute('cy', xy[1]);
+    halo.setAttribute('r', String(4.6 + Math.min(3, planet.population / 18)));
+    halo.setAttribute('class', 'map-halo');
+    halo.setAttribute('fill', planetOwnerColor(planet));
+    group.appendChild(halo);
+    const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    dot.setAttribute('cx', xy[0]); dot.setAttribute('cy', xy[1]);
+    dot.setAttribute('r', String(2.1 + Math.min(1.8, planet.population / 28)));
+    dot.setAttribute('fill', planetOwnerColor(planet));
+    dot.setAttribute('class', 'map-dot');
+    group.appendChild(dot);
+    const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    label.setAttribute('x', xy[0]); label.setAttribute('y', xy[1] - 5.2);
+    label.setAttribute('text-anchor', 'middle');
+    label.setAttribute('class', 'map-label' + (ui.selectedPlanetId === planet.id ? ' selected' : ''));
+    label.textContent = planet.name;
+    group.appendChild(label);
+    const pick = () => {
+      ui.selectedPlanetId = planet.id;
+      renderPlanets();
+      window.requestAnimationFrame(() => {
+        const target = document.getElementById('planet-card-' + planet.id);
+        if (target) target.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'center' });
+      });
+    };
+    group.addEventListener('click', pick);
+    group.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pick(); }
+    });
+    svg.appendChild(group);
+  });
+  add(wrap, svg);
+  const legend = add(wrap, node('div', 'map-legend'));
+  [[raceColor(state.raceId), 'Tvoje planety'], ['#7dd3fc', 'Neutrální'], ['#f59e0b', 'AI rasy (barva rasy)']]
+    .forEach(item => {
+      const entry = add(legend, node('span', 'legend-item'));
+      const swatch = add(entry, node('span', 'legend-swatch'));
+      swatch.style.background = item[0];
+      add(entry, node('span', '', item[1]));
+    });
+  return wrap;
+}
+
 async function loadGame() {
   let config = null;
   try {
@@ -92,6 +276,7 @@ function saveGame() {
 }
 function initGame() {
   document.querySelectorAll('#bottom-nav button').forEach(b => {
+    if (!b.querySelector('svg')) b.prepend(svgIcon(b.dataset.tab, 'nav-icon'));
     b.addEventListener('click', () => switchTab(b.dataset.tab));
   });
   $('reset-button').addEventListener('click', resetGame);
@@ -134,6 +319,7 @@ function renderResources() {
   $('res-morale').textContent = fmt(state.morale) + ' %';
   $('res-fragments').textContent = fmt(state.techFragments);
   const race = GameCore.raceById(state.raceId);
+  applyRaceAccent(race);
   $('race-line').textContent = race ? 'Rasa: ' + race.name : 'Rasa zatím nezvolena';
   const prod = GameCore.productionPerMinute(state);
   $('res-income').textContent = '+' + fmt1(prod.naquadah + GameCore.tradeRouteIncome(state) - GameCore.upkeepPerMinute(state)) + ' Naq/min';
@@ -157,6 +343,7 @@ function renderRacePicker() {
       const result = GameCore.chooseRace(state, race.id);
       if (runAction(result, 'Vedeš rasu ' + race.name + '. Hodně štěstí, veliteli.')) switchTab('home');
     }, 'race-card');
+    b.style.borderLeft = '6px solid ' + raceColor(race.id);
     add(b, node('strong', '', race.name));
     add(b, node('span', '', bonusText(race)));
     add(list, b);
@@ -169,11 +356,7 @@ function renderHome() {
   const race = GameCore.raceById(state.raceId);
   const prod = GameCore.productionPerMinute(state);
   const homePlanet = GameCore.playerPlanets(state)[0];
-  if (homePlanet) {
-    const visual = add(c, node('div', 'planet-visual ' + planetVisualClass(homePlanet)));
-    add(visual, node('strong', '', homePlanet.name));
-    add(visual, node('span', '', homePlanet.galaxy + ' · ' + homePlanet.type));
-  }
+  add(c, gateVisual(homePlanet, race, prod));
   const main = card(c, 'Stav impéria');
   row(main, 'Rasa', race ? race.name : '—');
   row(main, 'Tvé planety', GameCore.playerPlanets(state).length + ' z ' + state.planets.length);
@@ -253,12 +436,16 @@ function renderPlanets() {
   c.replaceChildren();
   const galaxies = ['Vše', 'Mléčná dráha', 'Pegasus', 'Ida'];
   chips(c, galaxies.map(g => ({ label: g, value: g })), ui.galaxy, g => { ui.galaxy = g; renderPlanets(); });
+  add(c, galaxyMap(ui.galaxy === 'Vše' ? 'Mléčná dráha' : ui.galaxy));
   const cost = GameCore.colonizeCost(state);
   state.planets
     .filter(p => ui.galaxy === 'Vše' || p.galaxy === ui.galaxy)
     .forEach(planet => {
       const status = planetStatus(planet);
       const cardEl = card(c, '');
+      cardEl.id = 'planet-card-' + planet.id;
+      if (ui.selectedPlanetId === planet.id) cardEl.classList.add('selected-card');
+      cardEl.style.borderTop = '4px solid ' + planetOwnerColor(planet);
       const visual = add(cardEl, node('div', 'planet-visual small ' + planetVisualClass(planet)));
       add(visual, node('strong', '', planet.name));
       add(visual, node('span', '', planet.galaxy + ' · sektor ' + planet.sector));
@@ -309,7 +496,10 @@ function renderColonizePanel(parent, planet, cost) {
   const btns = add(panel, node('div', 'btn-row'));
   add(btns, button('Vyslat kolonisty', () => {
     const result = GameCore.colonizePlanet(state, planet.id, ui.colonizeSourceId, ui.settlers);
-    if (runAction(result, 'Planeta ' + planet.name + ' byla kolonizována.')) ui.colonizePlanetId = null;
+    if (runAction(result, 'Planeta ' + planet.name + ' byla kolonizována.')) {
+      ui.colonizePlanetId = null;
+      showGateAnimation('Kolonizace: ' + planet.name);
+    }
   }, 'primary'));
   add(btns, button('Zrušit', () => { ui.colonizePlanetId = null; renderPlanets(); }));
 }
@@ -332,6 +522,7 @@ function renderAttackPanel(parent, planet) {
       result.attack + ' vs. ' + result.enemyPower + '). Ztráty: ' + losses +
       (result.won ? '. Kořist: ' + fmt(result.loot.naquadah) + ' Naq, ' + fmt(result.loot.trinium) + ' Tri. Planeta je tvoje!' : '.'));
     ui.attackPlanetId = null; renderTab();
+    showGateAnimation((result.won ? 'Vítězství' : 'Útok') + ': ' + planet.name);
   }, 'primary'));
 }
 
@@ -365,7 +556,8 @@ function renderBuildings() {
     const def = GameCore.BUILDINGS[key];
     const level = planet.buildings[key] || 0;
     const cost = GameCore.buildingCost(state, planet, key);
-    const tile = add(grid, node('div', 'tile'));
+    const tile = add(grid, node('div', 'tile building-tile'));
+    add(tile, svgIcon(key, 'tile-icon'));
     add(tile, node('strong', '', def.name + ' · úroveň ' + level));
     add(tile, node('span', 'muted', def.desc));
     add(tile, node('p', '', 'Cena: ' + fmt(cost.naquadah) + ' Naq / ' + fmt(cost.trinium) + ' Tri · ' + fmtTime(cost.timeSec)));
@@ -382,7 +574,9 @@ function renderBuildings() {
     const def = GameCore.RESEARCH[key];
     const level = state.research[key].level;
     const cost = GameCore.researchCost(state, key);
-    add(research, node('p', '', def.name + ' – úroveň ' + level));
+    const researchTitle = add(research, node('p', 'icon-line'));
+    add(researchTitle, svgIcon('research', 'inline-icon'));
+    add(researchTitle, node('strong', '', def.name + ' – úroveň ' + level));
     add(research, node('p', 'muted', def.desc + '. Další úroveň: ' + fmt(cost.naquadah) + ' Naq / ' + fmt(cost.trinium) + ' Tri.'));
     add(research, button('Zkoumat ' + def.name, () => {
       runAction(GameCore.applyResearch(state, key), 'Výzkum dokončen: ' + def.name + ' úroveň ' + (level + 1) + '.');
@@ -415,7 +609,9 @@ function renderArmy() {
   GameCore.UNIT_KEYS.forEach(key => {
     const def = GameCore.UNITS[key];
     const qty = ui.recruitQty[key];
-    add(recruit, node('p', '', GameCore.unitName(state, key) + ' (' + def.name + ')'));
+    const unitTitle = add(recruit, node('p', 'icon-line'));
+    add(unitTitle, svgIcon(key, 'inline-icon'));
+    add(unitTitle, node('strong', '', GameCore.unitName(state, key) + ' (' + def.name + ')'));
     add(recruit, node('p', 'muted', 'Útok ' + def.attack + ' · obrana ' + def.defense + ' · HP ' + def.hp +
       ' · ' + fmt(def.costN) + ' Naq / ' + fmt(def.costT) + ' Tri za kus · ' + fmtTime(def.timeSec) + ' / kus'));
     const r = add(recruit, node('div', 'row'));
@@ -484,7 +680,8 @@ function assignmentText(hero) {
 }
 function heroLine(hero) {
   const wrap = node('div', 'hero-line');
-  add(wrap, node('div', 'avatar', initials(hero.name)));
+  const avatar = add(wrap, node('div', 'avatar', initials(hero.name)));
+  avatar.style.background = 'radial-gradient(circle at 30% 25%, #ffffff, ' + raceColor(state.raceId) + ' 72%)';
   const body = add(wrap, node('div', 'hero-body'));
   add(body, node('strong', '', hero.name + ' · úroveň ' + hero.level));
   add(body, node('span', 'muted', GameCore.HERO_ROLES[hero.role].name + ' – ' + assignmentText(hero)));
@@ -657,6 +854,7 @@ function renderDiplomacy(c) {
     const race = GameCore.raceById(faction.raceId);
     const planets = state.planets.filter(p => p.status === 'ai' && p.ownerRaceId === faction.raceId).length;
     const cardEl = card(c, race ? race.name : faction.raceId);
+    cardEl.style.borderLeft = '6px solid ' + raceColor(faction.raceId);
     const tags = add(cardEl, node('p', ''));
     add(tags, node('span', 'tag ' + (faction.status === 'war' ? 'ai' : faction.status === 'alliance' || faction.status === 'trade' ? 'player' : 'neutral'),
       GameCore.DIPLOMACY_STATES[faction.status]));

@@ -99,3 +99,99 @@ button.primary{box-shadow:0 8px 20px rgba(56,189,248,.25)}
 .relation-bar i.rel-mid{background:#facc15}
 #bottom-nav button{font-size:12px;min-height:54px}
 @media (max-width:380px){#bottom-nav button{font-size:11px;padding:6px 0}}
+
+/* ===== v22 grafika A+B: brána, mapa, filmové karty ===== */
+body{
+  background:
+    radial-gradient(1px 1px at 12% 18%, rgba(255,255,255,.75), transparent 60%),
+    radial-gradient(1px 1px at 82% 12%, rgba(255,255,255,.6), transparent 60%),
+    radial-gradient(1.5px 1.5px at 64% 34%, rgba(255,255,255,.5), transparent 60%),
+    radial-gradient(1px 1px at 28% 52%, rgba(255,255,255,.45), transparent 60%),
+    radial-gradient(1px 1px at 92% 58%, rgba(255,255,255,.55), transparent 60%),
+    radial-gradient(1.5px 1.5px at 8% 78%, rgba(255,255,255,.4), transparent 60%),
+    radial-gradient(900px 520px at 50% -140px, #1d3a66 0, var(--bg) 58%);
+  background-attachment:fixed;
+}
+.card{background:linear-gradient(160deg, rgba(38,58,96,.92), rgba(17,28,50,.96));
+  border-color:rgba(125,160,220,.35);backdrop-filter:blur(6px)}
+.tab-content{animation:fadein .22s ease}
+.icon,.inline-icon,.tile-icon,.nav-icon{color:var(--accent);flex:none}
+.inline-icon{width:22px;height:22px;vertical-align:-5px;margin-right:8px}
+.tile-icon{width:30px;height:30px;display:block;margin-bottom:6px}
+.icon-line{display:flex;align-items:center;gap:2px}
+.building-tile{box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 10px 24px rgba(0,0,0,.28)}
+.selected-card{outline:2px solid var(--accent);box-shadow:0 0 0 4px rgba(56,189,248,.18),0 14px 34px rgba(0,0,0,.4)}
+#bottom-nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.nav-icon{width:22px;height:22px}
+#bottom-nav button.active{box-shadow:inset 0 0 0 1px var(--border),0 6px 16px rgba(0,0,0,.35)}
+
+/* Hvězdná brána */
+.gate-hero{padding:18px 14px 14px;text-align:center;overflow:hidden}
+.gate-stage{position:relative;width:min(272px,78vw);aspect-ratio:1;margin:4px auto 10px}
+.gate-ring{--gate-size:min(272px,78vw);position:absolute;inset:0;border-radius:50%;
+  border:14px solid #334155;
+  box-shadow:0 0 0 3px rgba(148,163,184,.35),0 0 34px rgba(56,189,248,.45),
+    inset 0 0 34px rgba(56,189,248,.55),0 18px 40px rgba(0,0,0,.5);
+  background:radial-gradient(circle, rgba(56,189,248,.16), rgba(2,12,27,.25) 68%)}
+.gate-pool{position:absolute;inset:13px;border-radius:50%;
+  background:
+    radial-gradient(circle at 36% 30%, rgba(255,255,255,.85), transparent 34%),
+    radial-gradient(circle at 50% 55%, var(--accent), #0369a1 58%, #082f49 82%);
+  opacity:.9;animation:gate-pool 3.2s ease-in-out infinite}
+@keyframes gate-pool{0%,100%{filter:brightness(.92);transform:scale(.992)}
+  50%{filter:brightness(1.14);transform:scale(1.008)}}
+.chevron{position:absolute;left:calc(50% - 7px);top:calc(50% - 7px);width:14px;height:14px;
+  background:#f59e0b;clip-path:polygon(50% 0,100% 100%,50% 72%,0 100%);
+  filter:drop-shadow(0 0 6px rgba(245,158,11,.9));animation:chevron-glow 2.8s ease-in-out infinite}
+@keyframes chevron-glow{0%,100%{opacity:.55}50%{opacity:1}}
+.gate-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
+  justify-content:center;gap:2px;padding:44px;text-align:center;color:#fff;
+  text-shadow:0 2px 12px rgba(0,0,0,.75);pointer-events:none}
+.gate-center strong{font-size:23px;line-height:1.15}
+.gate-center span{font-size:14px;opacity:.95}
+.gate-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.gate-stat{background:rgba(10,20,40,.55);border:1px solid var(--border);border-radius:14px;padding:9px 4px}
+.gate-stat span{display:block;color:var(--muted);font-size:11px}
+.gate-stat strong{display:block;font-size:15px;margin-top:2px}
+.gate-overlay{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;gap:14px;
+  align-items:center;justify-content:center;background:rgba(3,8,20,.72);backdrop-filter:blur(3px);
+  animation:fadein .18s ease;pointer-events:none;padding:20px}
+.gate-overlay .gate-ring{--gate-size:min(230px,70vw);position:relative;width:var(--gate-size);
+  height:var(--gate-size);inset:auto;animation:gate-open .95s ease both}
+.gate-overlay-label{font-size:19px;font-weight:800;color:#fff;text-shadow:0 2px 14px rgba(0,0,0,.8);text-align:center}
+@keyframes gate-open{0%{transform:scale(.72) rotate(-14deg);filter:brightness(.5)}
+  55%{transform:scale(1.06) rotate(3deg);filter:brightness(1.5)}
+  100%{transform:scale(1) rotate(0);filter:brightness(1.12)}}
+.gate-ring.opening .chevron{animation:chevron-lock .8s ease both}
+@keyframes chevron-lock{0%{opacity:.15}60%{opacity:1;filter:drop-shadow(0 0 12px rgba(245,158,11,1))}
+  100%{opacity:1}}
+
+/* Galaktická mapa */
+.galaxy-map-card{padding:14px 10px}
+.galaxy-map{width:100%;height:auto;display:block;border-radius:16px;
+  background:
+    radial-gradient(1px 1px at 18% 24%, rgba(255,255,255,.8), transparent 60%),
+    radial-gradient(1px 1px at 76% 18%, rgba(255,255,255,.65), transparent 60%),
+    radial-gradient(1.5px 1.5px at 52% 70%, rgba(255,255,255,.5), transparent 60%),
+    radial-gradient(420px 220px at 50% 0%, rgba(56,189,248,.16), transparent 65%),
+    #081426;
+  border:1px solid var(--border)}
+.map-edge{stroke:rgba(148,184,235,.34);stroke-width:.45;stroke-dasharray:1.6 1.4}
+.map-node{cursor:pointer;outline:none}
+.map-halo{opacity:.22}
+.map-dot{stroke:rgba(255,255,255,.85);stroke-width:.45}
+.map-node.selected .map-dot{stroke:#fff;stroke-width:1}
+.map-node.selected .map-halo{opacity:.42}
+.map-node:focus .map-dot{stroke:#fff;stroke-width:1}
+.map-label{fill:#dbeafe;font-size:3.4px;font-weight:600;paint-order:stroke;
+  stroke:rgba(3,8,20,.85);stroke-width:.7px;pointer-events:none}
+.map-label.selected{font-size:4.4px;font-weight:800;fill:#fff}
+.map-legend{display:flex;flex-wrap:wrap;gap:8px 14px;margin-top:10px;font-size:12px;color:var(--muted)}
+.legend-item{display:inline-flex;align-items:center;gap:6px}
+.legend-swatch{width:12px;height:12px;border-radius:50%;border:1px solid rgba(255,255,255,.7);display:inline-block}
+
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation-duration:.001s !important;animation-iteration-count:1 !important;
+    transition-duration:.001s !important;scroll-behavior:auto !important}
+  .gate-pool,.chevron{animation:none !important}
+}
