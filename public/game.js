@@ -1,7 +1,7 @@
 'use strict';
-/* Stellar Command v24 – mobilní UI, grafika A+B, strom výzkumu, mise a expedice. Logika v game-core.js. */
-const SAVE_KEY = 'stellar_save_v24';
-const OLD_KEYS = ['stellar_save_v23', 'stellar_save_v21', 'stellar_save_v20', 'stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
+/* Stellar Command v25 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
+const SAVE_KEY = 'stellar_save_v25';
+const OLD_KEYS = ['stellar_save_v24', 'stellar_save_v23', 'stellar_save_v21', 'stellar_save_v20', 'stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
 let state = null;
 let tickHandle = null;
 let saveCounter = 0;
@@ -12,7 +12,8 @@ const ui = {
   attackPlanetId: null, attackFleetId: 1, strategyId: 'envelop',
   recruitQty: { infantry: 10, universal: 2, ship: 1, capital: 1 }, deployFleetId: 1, researchBranch: 'military',
   aiTab: 'diplomacy', marketResource: 'trinium', marketQty: 200, buyUnitQty: 5, selectedPlanetId: null,
-  armyTab: 'units', expeditionShips: 2, expeditionHeroId: '', reinforceFleetId: 1, reinforceTargetId: null
+  armyTab: 'units', expeditionShips: 2, expeditionHeroId: '', reinforceFleetId: 1, reinforceTargetId: null,
+  researchTab: 'tree', projectInvest: 5
 };
 const $ = id => document.getElementById(id);
 const fmt = n => Math.floor(Number(n) || 0).toLocaleString('cs-CZ');
@@ -47,6 +48,17 @@ function fmtTime(sec) {
   if (sec < 60) return sec + ' s';
   if (sec < 3600) return Math.floor(sec / 60) + ' min ' + (sec % 60) + ' s';
   return Math.floor(sec / 3600) + ' h ' + Math.floor((sec % 3600) / 60) + ' min';
+}
+function arrivalClock(sec) {
+  const d = new Date(Date.now() + Math.max(0, sec) * 1000);
+  return d.toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
+}
+/* Let tam, návrat a přílet v čase dne – lety trvají minuty až hodiny podle vzdálenosti. */
+function travelText(quote, withReturn) {
+  return 'let tam ' + fmtTime(quote.travelSec) +
+    (withReturn ? ', návrat ' + fmtTime(quote.travelSec) : '') +
+    ', přílet v ' + arrivalClock(quote.travelSec) +
+    ', palivo ' + quote.fuel + ' Naq' + (quote.crossGalaxy ? ' (jiná galaxie)' : '');
 }
 function stepper(value, step, min, max, onChange, suffix) {
   const wrap = node('span', 'stepper');
@@ -415,6 +427,12 @@ function uiSignature() {
     state.aiFactions.map(f => f.status + ':' + f.relation).join(','),
     Math.round(state.market.priceTrinium),
     state.heroes.map(h => h.id + ':' + h.level + ':' + h.assignment.type).join(','),
+    state.doctrine || '',
+    GameCore.scientistAllocation(state).military + '/' + GameCore.scientistAllocation(state).economy + '/' + GameCore.scientistAllocation(state).exploration,
+    GameCore.PROJECT_KEYS.map(k => { const pr = GameCore.projectState(state, k); return pr.invested + ':' + pr.completions; }).join(','),
+    state.planets.map(pl => pl.labSpec || '').join(','),
+    Object.keys(state.reverseDiscounts || {}).sort().join(','),
+    state.aiFactions.map(f => GameCore.aiResearchTotal(f)).join(','),
     GameCore.UNIT_KEYS.map(k => GameCore.totalUnits(state, k)).join(','),
     state.fleets.map(f => GameCore.UNIT_KEYS.map(k => f.units[k]).join('/')).join(',')
   ]);
@@ -527,6 +545,9 @@ function renderHome() {
   add(heroCard, button('Spravovat hrdiny', () => switchTab('heroes'), 'primary'));
   const researchCard = card(c, 'Výzkum');
   row(researchCard, 'Věda', fmt1(GameCore.sciencePerMinute(state)) + ' / min');
+  row(researchCard, 'Doktrína', state.doctrine ? GameCore.DOCTRINES[state.doctrine].name : 'nezvolena – první volba zdarma ve Výzkumu');
+  row(researchCard, 'Vědci', GameCore.scientistAssigned(state) + ' / ' + GameCore.scientistTotal(state) +
+    ' přiřazeno' + (GameCore.scientistFree(state) ? ' (' + GameCore.scientistFree(state) + ' volných)' : ''));
   if (state.researchQueue && state.researchQueue.length) {
     const active = state.researchQueue[0];
     const def = GameCore.TECH_BY_ID[active.techId];
@@ -634,8 +655,8 @@ function renderPlanets() {
         if (!planet.scouted) {
           const source = GameCore.playerPlanets(state)[0];
           const quote = GameCore.missionQuote(state, source.id, planet.id, {});
-          add(btns, button('Průzkum (let ' + fmtTime(quote.travelSec) + ', ' + GameCore.scoutCost(state) +
-            ' energie + ' + quote.fuel + ' paliva)', () => {
+          add(btns, button('Průzkum (' + travelText(quote, true) + ', ' + GameCore.scoutCost(state) +
+            ' energie)', () => {
             const r = GameCore.scoutPlanet(state, planet.id, source.id);
             runAction(r, 'Průzkumná sonda letí na ' + planet.name + ', přílet za ' + fmtTime(r.travelSec || 0) + '.');
           }));
@@ -653,8 +674,8 @@ function renderColonizePanel(parent, planet, cost) {
   const panel = add(parent, node('div', ''));
   const quote = GameCore.missionQuote(state, ui.colonizeSourceId, planet.id, {});
   add(panel, node('p', '', 'Kolonizace planety ' + planet.name + ' za ' + fmt(cost.naquadah) + ' Naq / ' +
-    fmt(cost.trinium) + ' Tri + ' + quote.fuel + ' paliva. Let kolonizační lodě: ' + fmtTime(quote.travelSec) +
-    (quote.crossGalaxy ? ' (jiná galaxie)' : '') + '. Planeta bude tvoje až po příletu.'));
+    fmt(cost.trinium) + ' Tri. Kolonizační loď: ' + travelText(quote, false) +
+    '. Planeta bude tvoje až po příletu.'));
   add(panel, node('p', 'muted', 'Zdrojová planeta (odkud pojedou osadníci):'));
   chips(panel, GameCore.playerPlanets(state).map(p => ({ label: p.name + ' (' + fmt1(p.population) + ' tis.)', value: p.id })),
     ui.colonizeSourceId, id => { ui.colonizeSourceId = id; renderPlanets(); });
@@ -684,8 +705,7 @@ function renderAttackPanel(parent, planet) {
   })), ui.strategyId, id => { ui.strategyId = id; renderPlanets(); });
   const fleet = state.fleets.find(f => f.id === ui.attackFleetId) || state.fleets[0];
   const quote = GameCore.missionQuote(state, source.id, planet.id, { units: fleet.units, fleetId: fleet.id });
-  add(panel, node('p', '', 'Let z planety ' + source.name + ': ' + fmtTime(quote.travelSec) +
-    ', palivo ' + quote.fuel + ' Naq' + (quote.crossGalaxy ? ', jiná galaxie' : '') +
+  add(panel, node('p', '', 'Flotila z planety ' + source.name + ': ' + travelText(quote, true) +
     '. Boj proběhne po příletu, přeživší se vrátí. Flotilu lze cestou odvolat v Armádě → Mise.'));
   add(panel, button('Vyslat flotilu na ' + planet.name, () => {
     const result = GameCore.attackPlanet(state, planet.id, ui.attackFleetId, ui.strategyId, source.id);
@@ -742,8 +762,27 @@ function renderBuildings() {
     add(tile, b);
   });
 
+  if ((planet.buildings.researchLab || 0) >= 1) {
+    const specCard = card(c, 'Specializace laboratoře – ' + planet.name);
+    add(specCard, node('p', 'muted', 'Zaměření laboratoře zrychlí danou větev výzkumu (až +35 % podle úrovní ' +
+      'specializovaných laboratoří). Změna má cooldown 30 min.'));
+    row(specCard, 'Aktuální zaměření', planet.labSpec ? GameCore.TECH_BRANCHES[planet.labSpec].name : 'žádné');
+    if (planet.labSpecCooldownSec > 0)
+      liveText(specCard, 'muted', () => 'Další změna za ' + fmtTime(planet.labSpecCooldownSec) + '.');
+    chips(specCard, [
+      { label: 'Žádné', value: '' },
+      { label: 'Vojenská', value: 'military' },
+      { label: 'Ekonomická', value: 'economy' },
+      { label: 'Průzkumná', value: 'exploration' }
+    ], planet.labSpec || '', branch => {
+      const r = GameCore.setLabSpecialization(state, planet.id, branch || null);
+      runAction(r, 'Laboratoř na planetě ' + planet.name + ' je zaměřená: ' +
+        (branch ? GameCore.TECH_BRANCHES[branch].name : 'žádné') + '.');
+    });
+  }
   const researchLink = card(c, 'Výzkum');
   row(researchLink, 'Věda', fmt1(GameCore.sciencePerMinute(state)) + ' / min · laboratoře úroveň ' + GameCore.labLevels(state));
+  row(researchLink, 'Vědci', GameCore.scientistAssigned(state) + ' / ' + GameCore.scientistTotal(state) + ' přiřazeno');
   if (state.researchQueue && state.researchQueue.length) {
     const active = state.researchQueue[0];
     liveText(researchLink, '', () => 'Probíhá: ' + GameCore.TECH_BY_ID[active.techId].name +
@@ -756,14 +795,131 @@ function techStatusLabel(status) {
   return { done:'Hotovo', available:'Dostupné', locked:'Zamčené', active:'Probíhá',
            queued:'Ve frontě', 'other-race':'Jiná rasa' }[status] || status;
 }
+
+function renderDoctrine(c) {
+  const head = card(c, 'Doktrína impéria');
+  add(head, node('p', 'muted', 'Doktrína určuje směr impéria: zrychlí svou větev výzkumu a dá bonus, ' +
+    'ale jinde má postih. První volba je zdarma, změna stojí ' +
+    GameCore.DOCTRINE_CHANGE_COST.naquadah + ' Naq a ' + GameCore.DOCTRINE_CHANGE_COST.trinium +
+    ' Tri a má cooldown ' + fmtTime(GameCore.DOCTRINE_COOLDOWN_SEC) + '.'));
+  row(head, 'Aktivní doktrína', state.doctrine ? GameCore.DOCTRINES[state.doctrine].name : 'zatím nezvolena');
+  if (state.doctrineCooldownSec > 0)
+    liveText(head, 'muted', () => 'Doktrínu lze znovu změnit za ' + fmtTime(state.doctrineCooldownSec) + '.');
+  Object.keys(GameCore.DOCTRINES).forEach(id => {
+    const def = GameCore.DOCTRINES[id];
+    const cardEl = card(c, def.name + (state.doctrine === id ? ' · aktivní' : ''));
+    if (state.doctrine === id) cardEl.classList.add('selected-card');
+    add(cardEl, node('p', '', def.desc));
+    add(cardEl, node('p', 'muted', 'Postih: ' + def.penalty));
+    if (state.doctrine !== id) {
+      const label = state.doctrine
+        ? 'Změnit na tuto doktrínu (' + GameCore.DOCTRINE_CHANGE_COST.naquadah + ' Naq / ' +
+          GameCore.DOCTRINE_CHANGE_COST.trinium + ' Tri)'
+        : 'Zvolit zdarma: ' + def.name;
+      const btn = button(label, () => {
+        const r = GameCore.chooseDoctrine(state, id);
+        runAction(r, 'Doktrína zvolena: ' + def.name + '.');
+      }, 'primary');
+      btn.disabled = state.doctrineCooldownSec > 0;
+      add(cardEl, btn);
+    }
+  });
+}
+function renderProjects(c) {
+  const head = card(c, 'Průlomové projekty');
+  add(head, node('p', 'muted', 'Do projektů investuješ fragmenty z expedic a bitev. Dokončení dá silnou ' +
+    'odměnu, další kolo je dražší. Fragmenty máš: ' + fmt(state.techFragments) + '.'));
+  const r = add(head, node('div', 'row'));
+  add(r, node('span', '', 'Investice najednou'));
+  add(r, stepper(ui.projectInvest, 1, 1, 50, v => { ui.projectInvest = v; renderResearch(); }, ' fragmentů'));
+  GameCore.PROJECT_KEYS.forEach(id => {
+    const proj = GameCore.projectState(state, id);
+    const cardEl = card(c, proj.name);
+    add(cardEl, node('p', 'muted', proj.desc));
+    row(cardEl, 'Odměna', proj.reward);
+    row(cardEl, 'Dokončeno', proj.completions + '×');
+    liveText(cardEl, '', () => 'Investováno ' + proj.invested + ' / ' + proj.cost +
+      ' fragmentů (zbývá ' + proj.remaining + ')');
+    liveProgress(cardEl, () => proj.cost ? proj.invested / proj.cost : 0);
+    const amount = Math.min(ui.projectInvest, proj.remaining);
+    const btn = button('Investovat ' + amount + ' fragmentů', () => {
+      const result = GameCore.investProject(state, id, ui.projectInvest);
+      runAction(result, result.completed
+        ? 'Projekt ' + proj.name + ' dokončen! ' + result.rewardText
+        : 'Investováno do projektu ' + proj.name + '.');
+    }, 'primary');
+    btn.disabled = state.techFragments < 1 || proj.remaining < 1;
+    add(cardEl, btn);
+  });
+}
+function renderResearchComparison(c) {
+  const cmp = GameCore.researchComparison(state);
+  const cardEl = card(c, 'Srovnání výzkumu s AI');
+  row(cardEl, 'Tvůj výzkum celkem', cmp.player + ' úrovní');
+  row(cardEl, 'Ras před tebou', String(cmp.ahead));
+  cmp.rows.slice(0, 8).forEach(r => {
+    row(cardEl, r.name + ' (' + GameCore.DOCTRINES[r.doctrine].name.replace(' doktrína', '') + ')',
+      r.total + ' úrovní' + (r.aheadBy > 0 ? ' · před tebou o ' + r.aheadBy
+        : r.aheadBy < 0 ? ' · za tebou o ' + (-r.aheadBy) : ' · stejně'));
+  });
+}
+function renderScientists(c) {
+  const head = card(c, 'Vědci');
+  const total = GameCore.scientistTotal(state);
+  const alloc = GameCore.scientistAllocation(state);
+  const speeds = GameCore.branchSpeeds(state);
+  add(head, node('p', 'muted', 'Laboratoře dávají vědce (10 za úroveň laboratoře). Rozděl je mezi větve: ' +
+    'rovnoměrně = základní rychlost, soustředění větev zrychlí a ostatní zpomalí. ' +
+    'ETA aktivního výzkumu se přepočítá hned.'));
+  row(head, 'Vědci celkem', String(total));
+  row(head, 'Volní vědci', String(GameCore.scientistFree(state)));
+  GameCore.BRANCH_KEYS.forEach(branch => {
+    const r = add(head, node('div', 'row'));
+    add(r, node('span', '', GameCore.TECH_BRANCHES[branch].name +
+      ' (' + fmt1(speeds[branch]) + ' vědy/min)'));
+    add(r, stepper(alloc[branch], 1, 0, total, v => {
+      const result = GameCore.setScientists(state, branch, v - alloc[branch]);
+      if (!result.ok) { notify(result.reason); renderResearch(); return; }
+      saveGame(); renderAll();
+      notify('Vědci: ' + GameCore.TECH_BRANCHES[branch].name + ' má ' +
+        result.allocation[branch] + ' vědců, rychlost ' + fmt1(result.speeds[branch]) + ' vědy/min.');
+    }, ' vědců'));
+  });
+  const spec = card(c, 'Specializace laboratoří');
+  const labs = GameCore.playerPlanets(state).filter(pl => (pl.buildings.researchLab || 0) >= 1);
+  if (!labs.length) add(spec, node('p', 'muted', 'Žádná laboratoř. Postav výzkumnou laboratoř ve Stavbách.'));
+  labs.forEach(pl => {
+    add(spec, node('p', '', pl.name + ' · laboratoř úroveň ' + pl.buildings.researchLab +
+      ' · zaměření: ' + (pl.labSpec ? GameCore.TECH_BRANCHES[pl.labSpec].name : 'žádné')));
+    if (pl.labSpecCooldownSec > 0)
+      liveText(spec, 'muted', () => 'Další změna zaměření za ' + fmtTime(pl.labSpecCooldownSec) + '.');
+    chips(spec, [
+      { label: 'Žádné', value: '' },
+      { label: 'Vojenská', value: 'military' },
+      { label: 'Ekonomická', value: 'economy' },
+      { label: 'Průzkumná', value: 'exploration' }
+    ], pl.labSpec || '', branch => {
+      const result = GameCore.setLabSpecialization(state, pl.id, branch || null);
+      runAction(result, 'Laboratoř na planetě ' + pl.name + ' je zaměřená: ' +
+        (branch ? GameCore.TECH_BRANCHES[branch].name : 'žádné') + '.');
+    });
+  });
+  renderResearchComparison(c);
+}
 function renderResearch() {
   const c = $('research-content');
   c.replaceChildren();
-  const head = card(c, 'Strom technologií');
+  const head = card(c, 'Výzkum');
   row(head, 'Věda', fmt1(GameCore.sciencePerMinute(state)) + ' / min');
+  const speeds = GameCore.branchSpeeds(state);
+  row(head, 'Rychlost větví', 'vojenský ' + fmt1(speeds.military) + ' · ekonomika ' +
+    fmt1(speeds.economy) + ' · průzkum ' + fmt1(speeds.exploration) + ' vědy/min');
+  row(head, 'Doktrína', state.doctrine ? GameCore.DOCTRINES[state.doctrine].name : 'nezvolena (první volba zdarma)');
+  row(head, 'Vědci', GameCore.scientistAssigned(state) + ' / ' + GameCore.scientistTotal(state) +
+    ' přiřazeno, ' + GameCore.scientistFree(state) + ' volných');
   row(head, 'Laboratoře (součet úrovní)', String(GameCore.labLevels(state)));
-  add(head, node('p', 'muted', 'Rychlost určují laboratoře na tvých planetách, inženýr a bonus rasy. ' +
-    'Platí se při zařazení. Zrušení z fronty vrací vše, zrušení aktivního výzkumu polovinu. ' +
+  add(head, node('p', 'muted', 'Rychlost větve určují přiřazení vědci, doktrína, specializace laboratoří, ' +
+    'inženýr a bonus rasy. Platí se při zařazení. Zrušení z fronty vrací vše, zrušení aktivního výzkumu polovinu. ' +
     'Výzkum běží i po zavření hry.'));
   if (state.researchQueue && state.researchQueue.length) {
     state.researchQueue.forEach((item, index) => {
@@ -784,6 +940,16 @@ function renderResearch() {
       if (index === 0) liveProgress(head, () => 1 - item.remainingSec / Math.max(1, item.totalSec));
     });
   } else add(head, node('p', 'muted', 'Žádný výzkum neběží. Vyber technologii níže.'));
+
+  chips(c, [
+    { label: 'Strom', value: 'tree' },
+    { label: 'Doktrína', value: 'doctrine' },
+    { label: 'Projekty', value: 'projects' },
+    { label: 'Vědci', value: 'scientists' }
+  ], ui.researchTab, tab => { ui.researchTab = tab; renderResearch(); });
+  if (ui.researchTab === 'doctrine') { renderDoctrine(c); return; }
+  if (ui.researchTab === 'projects') { renderProjects(c); return; }
+  if (ui.researchTab === 'scientists') { renderScientists(c); return; }
 
   chips(c, [
     { label: 'Vojenský', value: 'military' },
@@ -815,6 +981,9 @@ function renderResearch() {
         GameCore.TECH_BY_ID[pair[0]].name + ' úroveň ' + pair[1] +
         ' (máš ' + GameCore.projectedResearchLevel(state, pair[0]) + ')').join(', '));
     }
+    if (cost.reverseDiscount > 0 && info.status !== 'done')
+      add(cardEl, node('p', 'muted', 'Reverzní inženýrství: sleva ' +
+        Math.round(cost.reverseDiscount * 100) + ' % na cenu i čas této úrovně.'));
     if (info.status !== 'done') {
       row(cardEl, 'Další úroveň', fmt(cost.naquadah) + ' Naq / ' + fmt(cost.trinium) + ' Tri' +
         (cost.fragments ? ' / ' + cost.fragments + ' fragmentů' : '') + ' · ' + fmtTime(cost.timeSec));
@@ -897,11 +1066,12 @@ function renderMissions(c) {
   const source = GameCore.playerPlanets(state)[0];
   state.anomalies.forEach(anomaly => {
     const quote = GameCore.travelQuote(state, GameCore.planetCoords(state, source.id),
-      { x: anomaly.x, y: anomaly.y, galaxy: anomaly.galaxy }, { heroId: ui.expeditionHeroId || null });
+      { x: anomaly.x, y: anomaly.y, galaxy: anomaly.galaxy },
+      { heroId: ui.expeditionHeroId || null, expedition: true });
     add(expeditions, node('p', '', '✦ ' + anomaly.name + ' – ' + anomaly.desc));
     liveText(expeditions, 'muted', () => anomaly.galaxy + ' · riziko ' + GameCore.RISK_LABEL[anomaly.risk] +
-      ' · možná kořist: ' + anomaly.lootHint + ' · let tam ' + fmtTime(quote.travelSec) +
-      ' · palivo ~' + quote.fuel + ' Naq · zmizí za ' + fmtTime(anomaly.expiresInSec));
+      ' · možná kořist: ' + anomaly.lootHint + ' · ' + travelText(quote, true) +
+      ' · zmizí za ' + fmtTime(anomaly.expiresInSec));
     const btn = button('Vyslat expedici (' + ui.expeditionShips + ' lodí)', () => {
       const r = GameCore.launchExpedition(state, anomaly.id, ui.expeditionShips,
         ui.expeditionHeroId || null, source.id);
@@ -926,7 +1096,7 @@ function renderMissions(c) {
     const fleet = state.fleets.find(f => f.id === ui.reinforceFleetId) || state.fleets[0];
     const quote = GameCore.missionQuote(state, source.id, ui.reinforceTargetId,
       { units: fleet.units, fleetId: fleet.id });
-    add(reinforce, node('p', '', 'Let: ' + fmtTime(quote.travelSec) + ', palivo ' + quote.fuel + ' Naq.'));
+    add(reinforce, node('p', '', 'Posila: ' + travelText(quote, false) + '.'));
     add(reinforce, button('Vyslat posilu', () => {
       const r = GameCore.launchReinforce(state, ui.reinforceFleetId, ui.reinforceTargetId, source.id);
       runAction(r, 'Posila letí, přílet za ' + fmtTime(r.travelSec || 0) + '.');
@@ -1127,9 +1297,13 @@ function renderMessages(c) {
     add(entry, node('p', '', msg.text));
     if (msg.offer && msg.status === 'pending') {
       const btns = add(entry, node('div', 'btn-row'));
-      add(btns, button(msg.offer.type === 'diplomacy' ? 'Přijmout návrh' : 'Přijmout obchod',
-        () => runAction(GameCore.acceptOffer(state, msg.id), 'Přijato.')));
-      if (msg.offer.type !== 'diplomacy') {
+      add(btns, button(msg.offer.type === 'diplomacy' ? 'Přijmout návrh'
+          : msg.offer.type === 'tech' ? 'Přijmout technologii' : 'Přijmout obchod',
+        () => {
+          const r = GameCore.acceptOffer(state, msg.id);
+          runAction(r, r.tech ? 'Technologie ' + r.techName + ' převzata.' : 'Přijato.');
+        }));
+      if (msg.offer.type !== 'diplomacy' && msg.offer.type !== 'tech') {
         add(btns, button('Smlouvat o lepší cenu', () => {
           const r = GameCore.haggleOffer(state, msg.id);
           if (!r.ok) { notify(r.reason); return; }
@@ -1222,6 +1396,8 @@ function renderDiplomacy(c) {
   const head = card(c, 'Diplomacie');
   add(head, node('p', 'muted', 'Vztah −100 až +100. Spojenec a pakt o neútočení na tebe neútočí, obchodní pakt a aliance dávají obchodní trasu. Útok na rasu v paktu je porušení a vztahy se všemi klesnou.'));
   row(head, 'Tvá moc', fmt(GameCore.playerPower(state)));
+  const cmp = GameCore.researchComparison(state);
+  row(head, 'Tvůj výzkum', cmp.player + ' úrovní · ras před tebou: ' + cmp.ahead);
   state.aiFactions.slice().sort((a, b) => b.relation - a.relation).forEach(faction => {
     const race = GameCore.raceById(faction.raceId);
     const planets = state.planets.filter(p => p.status === 'ai' && p.ownerRaceId === faction.raceId).length;
@@ -1232,9 +1408,12 @@ function renderDiplomacy(c) {
       GameCore.DIPLOMACY_STATES[faction.status]));
     add(tags, node('span', 'tag', planets + ' planet · síla ' + fmt(faction.power)));
     const aiRes = faction.research || { military:0, economy:0, exploration:0 };
+    const aheadBy = GameCore.aiResearchTotal(faction) - GameCore.playerResearchTotal(state);
     add(cardEl, node('p', 'muted', 'Výzkum AI: celkem ' + GameCore.aiResearchTotal(faction) +
       ' (vojenský ' + (aiRes.military || 0) + ' · ekonomika ' + (aiRes.economy || 0) +
-      ' · průzkum ' + (aiRes.exploration || 0) + ')'));
+      ' · průzkum ' + (aiRes.exploration || 0) + ')' +
+      (aheadBy > 0 ? ' – před tebou o ' + aheadBy : aheadBy < 0 ? ' – za tebou o ' + (-aheadBy) : ' – stejně jako ty') +
+      ' · ' + GameCore.DOCTRINES[faction.doctrine || GameCore.doctrineForRace(race)].name));
     const relRow = add(cardEl, node('div', 'row'));
     add(relRow, node('span', '', 'Vztah'));
     add(relRow, node('strong', relationClass(faction.relation), String(faction.relation)));
@@ -1260,6 +1439,27 @@ function renderDiplomacy(c) {
         saveGame(); renderAll(); notify(result.text);
       }, action === 'declare_war' ? 'danger-btn' : ''));
     });
+    const quote = GameCore.techExchangeQuote(state, faction.raceId);
+    if (quote.ok) {
+      add(cardEl, node('p', 'muted', 'Technologie k výměně: ' + quote.techName +
+        ' (AI úroveň ' + quote.aiLevel + ') za ' + fmt(quote.cost.naquadah) + ' Naq, ' +
+        fmt(quote.cost.trinium) + ' Tri a ' + quote.cost.fragments + ' fragmentů. ' +
+        'Krádež: šance ' + Math.round(GameCore.stealTechChance(state, faction) * 100) +
+        ' %, stojí 20 energie, odhalení zhorší vztahy a může znamenat válku.'));
+      const techBtns = add(cardEl, node('div', 'btn-row'));
+      const buyBtn = button('Vyměnit technologii ' + quote.techName, () => {
+        const result = GameCore.buyTechFromAi(state, faction.raceId);
+        if (!result.ok) { notify(result.reason); return; }
+        saveGame(); renderAll(); notify(result.text);
+      }, 'primary');
+      buyBtn.disabled = faction.status === 'war' || faction.relation < -20;
+      add(techBtns, buyBtn);
+      add(techBtns, button('Ukradnout technologii', () => {
+        const result = GameCore.stealTech(state, faction.raceId);
+        if (!result.ok) { notify(result.reason); return; }
+        saveGame(); renderAll(); notify(result.text);
+      }, 'danger-btn'));
+    }
   });
 }
 

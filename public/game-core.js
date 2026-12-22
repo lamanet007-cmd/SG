@@ -1,5 +1,5 @@
 'use strict';
-/* Stellar Command v24 – čisté herní jádro (prohlížeč i Node testy).
+/* Stellar Command v25 – čisté herní jádro (prohlížeč i Node testy).
    AI běží offline v prohlížeči, žádný server ani placené API. */
 (function (root, factory) {
   const api = factory();
@@ -7,7 +7,7 @@
   if (root) root.GameCore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
 
-  const VERSION = 'v24';
+  const VERSION = 'v25';
   const UNIT_KEYS = ['infantry', 'universal', 'ship', 'capital'];
   const BUILDING_KEYS = ['mineNaquadah', 'mineTrinium', 'powerPlant', 'housing', 'barracks', 'shipyard', 'researchLab', 'stargate', 'zpmReactor'];
   const LEGACY_RESEARCH_KEYS = ['weapons', 'shields', 'hyperdrive', 'urbanization', 'mining'];
@@ -162,6 +162,49 @@
   const TECH_BY_ID = Object.fromEntries(TECHS.map(t => [t.id, t]));
   const RESEARCH_KEYS = TECHS.map(t => t.id);
   const RESEARCH = TECH_BY_ID;
+  const BRANCH_KEYS = ['military', 'economy', 'exploration'];
+
+  /* Doktríny v25: volba směru impéria, bonus i postih, změna za cenu a cooldown. */
+  const DOCTRINES = {
+    military:{ name:'Vojenská doktrína', branch:'military',
+      desc:'Vojenský výzkum o 30 % rychlejší a útok +10 %.',
+      penalty:'Produkce surovin −5 % a ostatní větve výzkumu o 8 % pomalejší.' },
+    scientific:{ name:'Vědecká doktrína', branch:null,
+      desc:'Věda/min +20 %, všechny větve o 10 % rychlejší, expediční výzkumný bonus +50 %.',
+      penalty:'Výroba a nákup jednotek o 10 % dražší.' },
+    economic:{ name:'Ekonomická doktrína', branch:'economy',
+      desc:'Ekonomický výzkum o 30 % rychlejší, produkce +8 % a obchodní trasy +10 %.',
+      penalty:'Útok −5 % a ostatní větve výzkumu o 8 % pomalejší.' },
+    exploration:{ name:'Průzkumná doktrína', branch:'exploration',
+      desc:'Průzkumný výzkum o 30 % rychlejší, let flotil +12 %, kolonizace −5 %, průzkum levnější.',
+      penalty:'Produkce surovin −3 % a ostatní větve výzkumu o 8 % pomalejší.' }
+  };
+  const DOCTRINE_CHANGE_COST = { naquadah:600, trinium:350 };
+  const DOCTRINE_COOLDOWN_SEC = 3600;
+
+  /* Průlomové projekty v25: investují se fragmenty z expedic, opakovatelné s rostoucí cenou. */
+  const PROJECTS = {
+    ancientArchive:{ name:'Antická databáze', baseFragments:20,
+      desc:'Dlouhý projekt z fragmentů expedic.',
+      reward:'Další dostupná technologie o úroveň zdarma + výzkumný bonus 10 min vědy.' },
+    prometheus:{ name:'Projekt Prometheus', baseFragments:15,
+      desc:'Vylepšení lodí a zbraní z nalezených technologií.',
+      reward:'Trvale útok +5 % a obrana +3 % za dokončení (max 5×).' },
+    zpmStabilization:{ name:'ZPM stabilizace', baseFragments:18,
+      desc:'Stabilní odběr energie z nulového bodu.',
+      reward:'Trvale kapacita energie +40 a produkce +4 % za dokončení (max 5×).' }
+  };
+  const PROJECT_KEYS = Object.keys(PROJECTS);
+  function defaultProjects() {
+    return Object.fromEntries(PROJECT_KEYS.map(k => [k, { invested:0, completions:0 }]));
+  }
+  function doctrineForRace(raceDef) {
+    if (!raceDef) return 'scientific';
+    if (raceDef.aggression >= 0.65) return 'military';
+    if (raceDef.research >= 1.2) return 'scientific';
+    if (raceDef.mining >= 1.12) return 'economic';
+    return 'exploration';
+  }
 
   const STRATEGIES = [
     { id:'fortress', name:'Pevnost',        attack:0.9,  losses:0.6, loot:0.8 },
@@ -235,7 +278,8 @@
       status: p.id === 'home' ? 'home' : (p.owner ? 'ai' : 'neutral'),
       ownerRaceId: p.owner || null, scouted:false,
       buildings: defaultBuildings(p.id === 'home'), buildQueue:[], buildsToday:0, buildDay:'',
-      garrison:{ infantry:0, universal:0, ship:0, capital:0 }
+      garrison:{ infantry:0, universal:0, ship:0, capital:0 },
+      labSpec:null, labSpecCooldownSec:0
     }));
   }
 
@@ -257,6 +301,9 @@
       ],
       unitQueue:[], aiFactions:[], messages:[], pendingAttacks:[], battleLogs:[], heroes:[],
       missions:[], aiMissions:[], missionHistory:[], missionSeq:1, anomalySeq:1, scienceBankSec:0,
+      doctrine:null, doctrineCooldownSec:0,
+      scientists:{ military:4, economy:3, exploration:3 },
+      projects:defaultProjects(), reverseDiscounts:{},
       market:{ priceTrinium:142, history:[{ naquadah:70, trinium:142 }] },
       anomalies:[],
       ageSec:0, aiTimerSec:0, lastTickAt:now, createdAt:now, messageSeq:1
@@ -271,7 +318,8 @@
     state.aiFactions = RACES.filter(r => r.id !== state.raceId).map(r => ({
       raceId:r.id, power: Math.round(150 + r.aggression * 350),
       relation: initialRelation(r), status: initialDiplomacy(r),
-      research:{ military:0, economy:0, exploration:0 }, researchProgress:0
+      research:{ military:0, economy:0, exploration:0 }, researchProgress:0,
+      doctrine: doctrineForRace(r)
     }));
   }
   function heroDef(raceId, role) {
@@ -398,13 +446,22 @@
   function hasRaceTech(state) {
     return !!(state.raceId && hasTech(state, 'race_' + state.raceId, 1));
   }
+  function doctrineOf(state) { return state && DOCTRINES[state.doctrine] ? state.doctrine : null; }
+  function projectCompletions(state, id) {
+    return clamp(Math.floor(num(state && state.projects && state.projects[id] && state.projects[id].completions)), 0, 5);
+  }
   function techEffects(state) {
     const L = id => researchLevel(state, id);
     const special = hasRaceTech(state) ? state.raceId : null;
+    const doctrine = doctrineOf(state);
+    const prometheus = projectCompletions(state, 'prometheus');
+    const zpmStab = projectCompletions(state, 'zpmStabilization');
     return {
       attack: L('weapons') * 0.08 + L('weapons2') * 0.06 + (hasTech(state,'beams') ? 0.10 : 0)
-        + (special === 'ori' ? 0.10 : 0) + (special === 'jaffa' ? 0.12 : 0),
-      defense: L('shields') * 0.08 + L('shields2') * 0.06,
+        + (special === 'ori' ? 0.10 : 0) + (special === 'jaffa' ? 0.12 : 0)
+        + (doctrine === 'military' ? 0.10 : 0) - (doctrine === 'economic' ? 0.05 : 0)
+        + prometheus * 0.05,
+      defense: L('shields') * 0.08 + L('shields2') * 0.06 + prometheus * 0.03,
       planetDefense: L('defenseNet') * 0.08 + (special === 'tollan' ? 0.15 : 0)
         + (special === 'genii' ? 0.15 : 0) + (special === 'nox' ? 0.20 : 0),
       homeDefense: special === 'earth' ? 0.30 : 0,
@@ -412,36 +469,101 @@
         - (special === 'goauld' ? 0.15 : 0) - (special === 'genii' ? 0.10 : 0), 0.35, 1),
       production: L('mining') * 0.10 + L('automation') * 0.06 + (hasTech(state,'supergate') ? 0.15 : 0)
         + (special === 'optric' ? 0.12 : 0) + (special === 'ancient' ? 0.10 : 0)
-        + (special === 'replicator' ? 0.10 : 0),
+        + (special === 'replicator' ? 0.10 : 0)
+        - (doctrine === 'military' ? 0.05 : 0) + (doctrine === 'economic' ? 0.08 : 0)
+        - (doctrine === 'exploration' ? 0.03 : 0) + zpmStab * 0.04,
       urbanization: L('urbanization') * 0.15 + (special === 'aschen' ? 0.20 : 0),
       upkeepFactor: clamp(1 - L('automation') * 0.04 - (special === 'travelers' ? 0.20 : 0), 0.5, 1),
       buildSpeed: L('logistics') * 0.05,
       recruitSpeed: L('logistics') * 0.05 + (special === 'asgard' ? 0.25 : 0) + (special === 'replicator' ? 0.30 : 0),
-      trade: L('tradeNetworks') * 0.08 + (special === 'outcasts' ? 0.15 : 0),
+      trade: L('tradeNetworks') * 0.08 + (special === 'outcasts' ? 0.15 : 0) + (doctrine === 'economic' ? 0.10 : 0),
       market: L('tradeNetworks') * 0.01,
-      energyBonus: (hasTech(state,'zpm') ? 50 : 0) + (special === 'ancient' ? 100 : 0),
+      energyBonus: (hasTech(state,'zpm') ? 50 : 0) + (special === 'ancient' ? 100 : 0) + zpmStab * 40,
       colonizeDiscount: clamp(L('hyperdrive') * 0.05 + L('hyperdrive2') * 0.04
-        + L('colonizationModules') * 0.05 + (hasTech(state,'supergate') ? 0.10 : 0), 0, 0.65),
-      scoutFactor: clamp(1 - L('sensors') * 0.20, 0, 1),
+        + L('colonizationModules') * 0.05 + (hasTech(state,'supergate') ? 0.10 : 0)
+        + (doctrine === 'exploration' ? 0.05 : 0), 0, 0.65),
+      scoutFactor: clamp(1 - L('sensors') * 0.20 - (doctrine === 'exploration' ? 0.25 : 0), 0, 1),
       scoutFree: L('hyperdrive2') >= 1 || special === 'tokra',
       loot: 1 + (special === 'wraith' ? 0.50 : 0) + (special === 'outcasts' ? 0.35 : 0),
       moraleBonus: (special === 'goauld' ? 10 : 0) + (special === 'ori' ? 15 : 0) + (special === 'jaffa' ? 10 : 0),
       diplomacyBonus: (special === 'tokra' ? 25 : 0) + (special === 'nox' ? 15 : 0),
-      science: L('ancientDatabase') * 0.10,
-      travelSpeed: L('hyperdrive') * 0.04 + L('hyperdrive2') * 0.06 + (hasTech(state,'intergalacticBridge') ? 0.10 : 0),
+      science: L('ancientDatabase') * 0.10 + (doctrine === 'scientific' ? 0.20 : 0),
+      travelSpeed: L('hyperdrive') * 0.04 + L('hyperdrive2') * 0.06 + (hasTech(state,'intergalacticBridge') ? 0.10 : 0)
+        + (doctrine === 'exploration' ? 0.12 : 0),
       radar: L('sensors') >= 2
     };
   }
   function labLevels(state) {
     return playerPlanets(state).reduce((s,pl) => s + (pl.buildings.researchLab || 0), 0);
   }
-  function sciencePerMinute(state) {
+  function sciencePerMinute(state, branch) {
     const labs = labLevels(state);
     const planetBonus = playerPlanets(state).reduce((s,pl) =>
       s + ((pl.bonus && pl.bonus.research) ? (pl.bonus.research - 1) : 0), 0);
     const base = 4 + labs * 6;
-    return Math.round(base * race(state).research * (1 + heroBonuses(state).research)
-      * (1 + planetBonus) * (1 + techEffects(state).science) * 10) / 10;
+    const total = base * race(state).research * (1 + heroBonuses(state).research)
+      * (1 + planetBonus) * (1 + techEffects(state).science);
+    if (!branch) return Math.round(total * 10) / 10;
+    return Math.round(total * branchScienceFactor(state, branch) * 10) / 10;
+  }
+  /* Vědci v25: laboratoře dávají vědce, hráč je rozdělí mezi větve. */
+  function scientistTotal(state) { return labLevels(state) * 10; }
+  function scientistAllocation(state) {
+    const a = (state && state.scientists) || {};
+    return { military:Math.max(0, Math.floor(num(a.military))),
+             economy:Math.max(0, Math.floor(num(a.economy))),
+             exploration:Math.max(0, Math.floor(num(a.exploration))) };
+  }
+  function scientistAssigned(state) {
+    const a = scientistAllocation(state);
+    return a.military + a.economy + a.exploration;
+  }
+  function scientistFree(state) { return Math.max(0, scientistTotal(state) - scientistAssigned(state)); }
+  /* Po ztrátě laboratoře/planety ořízni přiřazení, nikdy záporné ani nad součet. */
+  function trimScientists(state) {
+    state.scientists = scientistAllocation(state);
+    let excess = scientistAssigned(state) - scientistTotal(state);
+    while (excess > 0) {
+      const branch = BRANCH_KEYS.slice().sort((a,b) => state.scientists[b] - state.scientists[a])[0];
+      if (state.scientists[branch] <= 0) break;
+      const cut = Math.min(excess, state.scientists[branch]);
+      state.scientists[branch] -= cut; excess -= cut;
+    }
+    return state.scientists;
+  }
+  function labSpecLevels(state, branch) {
+    return playerPlanets(state).reduce((s,pl) =>
+      s + (pl.labSpec === branch ? (pl.buildings.researchLab || 0) : 0), 0);
+  }
+  /* Faktor rychlosti větve: rovnoměrné rozdělení vědců = 1, vše do jedné ≈ 1,9, žádní = 0,55. */
+  function branchScienceFactor(state, branch) {
+    if (branch === 'race') branch = null;
+    const total = scientistTotal(state);
+    const assigned = branch ? scientistAllocation(state)[branch] : scientistAssigned(state) / 3;
+    let factor = total > 0 ? 0.55 + 1.35 * (assigned / total) : 1;
+    const doctrine = doctrineOf(state);
+    if (doctrine === 'scientific') factor *= 1.10;
+    else if (doctrine && branch) factor *= DOCTRINES[doctrine].branch === branch ? 1.30 : 0.92;
+    if (branch) factor *= 1 + Math.min(0.35, labSpecLevels(state, branch) * 0.04);
+    return factor;
+  }
+  function branchSpeeds(state) {
+    return { military:sciencePerMinute(state, 'military'),
+             economy:sciencePerMinute(state, 'economy'),
+             exploration:sciencePerMinute(state, 'exploration') };
+  }
+  /* Po změně vědců/doktríny/specializace přepočítej ETA fronty podle nové rychlosti. */
+  function rescaleResearchQueue(state, oldSpeeds) {
+    (state.researchQueue || []).forEach(item => {
+      const def = TECH_BY_ID[item.techId]; if (!def) return;
+      const branch = BRANCH_KEYS.includes(def.branch) ? def.branch : null;
+      const oldSpeed = branch ? oldSpeeds[branch] : sciencePerMinute(state);
+      const newSpeed = branch ? sciencePerMinute(state, branch) : sciencePerMinute(state);
+      if (oldSpeed > 0 && newSpeed > 0 && Math.abs(oldSpeed - newSpeed) > 0.001) {
+        item.remainingSec = Math.max(5, Math.round(item.remainingSec * oldSpeed / newSpeed));
+        item.totalSec = Math.max(item.remainingSec, Math.round(item.totalSec * oldSpeed / newSpeed));
+      }
+    });
   }
   function researchCost(state, id) {
     const def = TECH_BY_ID[id];
@@ -449,13 +571,15 @@
     const level = projectedResearchLevel(state, id);
     const lab = playerPlanets(state).reduce((s,pl) => Math.max(s, pl.buildings.researchLab || 0), 0);
     const discount = clamp(1 - lab * 0.03, 0.75, 1) / (1 + heroBonuses(state).research * 0.5);
-    const factor = Math.pow(1.55, level) * discount;
-    const science = Math.max(1, sciencePerMinute(state));
+    const reverseDiscount = clamp(num(state.reverseDiscounts && state.reverseDiscounts[id]), 0, 0.5);
+    const factor = Math.pow(1.55, level) * discount * (1 - reverseDiscount);
+    const science = Math.max(1, sciencePerMinute(state, def.branch));
     return {
       naquadah: Math.ceil(def.costN * factor),
       trinium: Math.ceil(def.costT * factor),
-      fragments: Math.ceil((def.costF || 0) * (level + 1)),
-      timeSec: Math.max(20, Math.round(def.timeSec * Math.pow(1.45, level) * 10 / science))
+      fragments: Math.ceil((def.costF || 0) * (level + 1) * (1 - reverseDiscount)),
+      timeSec: Math.max(20, Math.round(def.timeSec * Math.pow(1.45, level) * 10 / science * (1 - reverseDiscount))),
+      reverseDiscount
     };
   }
   function techMissingPrereq(state, id, useProjected) {
@@ -502,6 +626,7 @@
     state.resources.naquadah -= cost.naquadah;
     state.resources.trinium -= cost.trinium;
     state.techFragments -= cost.fragments;
+    if (state.reverseDiscounts && state.reverseDiscounts[id]) delete state.reverseDiscounts[id];
     let researchTime = cost.timeSec;
     if (state.scienceBankSec > 0) {
       const usedBank = Math.min(state.scienceBankSec, Math.max(0, researchTime - 20));
@@ -559,6 +684,295 @@
   function aiResearchTotal(faction) {
     const r = (faction && faction.research) || {};
     return (r.military || 0) + (r.economy || 0) + (r.exploration || 0);
+  }
+
+  /* ---------- Výzkum do hloubky v25 ---------- */
+  function chooseDoctrine(state, doctrineId) {
+    const def = DOCTRINES[doctrineId];
+    if (!def) return { ok:false, reason:'Neznámá doktrína.' };
+    if (state.doctrine === doctrineId) return { ok:false, reason:'Tato doktrína už platí.' };
+    if (num(state.doctrineCooldownSec) > 0)
+      return { ok:false, reason:'Doktrínu lze znovu změnit za ' + Math.ceil(state.doctrineCooldownSec / 60) + ' min.' };
+    const first = !state.doctrine;
+    if (!first) {
+      if (state.resources.naquadah < DOCTRINE_CHANGE_COST.naquadah
+          || state.resources.trinium < DOCTRINE_CHANGE_COST.trinium)
+        return { ok:false, reason:'Změna doktríny vyžaduje ' + DOCTRINE_CHANGE_COST.naquadah +
+          ' Naq a ' + DOCTRINE_CHANGE_COST.trinium + ' Tri.' };
+      state.resources.naquadah -= DOCTRINE_CHANGE_COST.naquadah;
+      state.resources.trinium -= DOCTRINE_CHANGE_COST.trinium;
+    }
+    const oldSpeeds = branchSpeeds(state);
+    state.doctrine = doctrineId;
+    state.doctrineCooldownSec = first ? 900 : DOCTRINE_COOLDOWN_SEC;
+    rescaleResearchQueue(state, oldSpeeds);
+    pushMessage(state, null, 'Doktrína zvolena',
+      def.name + ': ' + def.desc + ' Postih: ' + def.penalty, 'event');
+    return { ok:true, doctrine:doctrineId, first, cost:first ? { naquadah:0, trinium:0 } : DOCTRINE_CHANGE_COST };
+  }
+
+  function setScientists(state, branch, delta) {
+    if (!BRANCH_KEYS.includes(branch)) return { ok:false, reason:'Neznámá větev výzkumu.' };
+    delta = Math.floor(num(delta));
+    if (!delta) return { ok:false, reason:'Zadej změnu počtu vědců.' };
+    trimScientists(state);
+    const oldSpeeds = branchSpeeds(state);
+    if (delta > 0) {
+      const free = scientistFree(state);
+      if (free <= 0) return { ok:false, reason:'Žádní volní vědci. Postav nebo vylepši laboratoř, nebo odeber vědce z jiné větve.' };
+      delta = Math.min(delta, free);
+      state.scientists[branch] += delta;
+    } else {
+      delta = -Math.min(-delta, state.scientists[branch]);
+      if (!delta) return { ok:false, reason:'V této větvi žádní vědci nejsou.' };
+      state.scientists[branch] += delta;
+    }
+    rescaleResearchQueue(state, oldSpeeds);
+    return { ok:true, branch, delta, allocation:scientistAllocation(state),
+             total:scientistTotal(state), free:scientistFree(state), speeds:branchSpeeds(state) };
+  }
+
+  function setLabSpecialization(state, planetId, branch) {
+    const planet = state.planets.find(pl => pl.id === planetId);
+    if (!planet || (planet.status !== 'home' && planet.status !== 'owned'))
+      return { ok:false, reason:'Specializovat lze jen laboratoř na tvé planetě.' };
+    if (branch !== null && !BRANCH_KEYS.includes(branch))
+      return { ok:false, reason:'Neznámé zaměření laboratoře.' };
+    if ((planet.buildings.researchLab || 0) < 1)
+      return { ok:false, reason:'Na planetě ' + planet.name + ' není výzkumná laboratoř.' };
+    if ((planet.labSpec || null) === branch)
+      return { ok:false, reason:'Toto zaměření už laboratoř má.' };
+    if (num(planet.labSpecCooldownSec) > 0)
+      return { ok:false, reason:'Zaměření laboratoře lze změnit za ' +
+        Math.ceil(planet.labSpecCooldownSec / 60) + ' min.' };
+    const oldSpeeds = branchSpeeds(state);
+    planet.labSpec = branch;
+    planet.labSpecCooldownSec = 1800;
+    rescaleResearchQueue(state, oldSpeeds);
+    return { ok:true, planetId, branch, speeds:branchSpeeds(state) };
+  }
+
+  function projectCost(state, id) {
+    const def = PROJECTS[id]; if (!def) return 0;
+    const done = projectCompletions(state, id);
+    return Math.ceil(def.baseFragments * Math.pow(1.6, done));
+  }
+  function projectState(state, id) {
+    const def = PROJECTS[id]; if (!def) return null;
+    const proj = (state.projects && state.projects[id]) || { invested:0, completions:0 };
+    const cost = projectCost(state, id);
+    return { id, name:def.name, desc:def.desc, reward:def.reward,
+             invested:clamp(Math.floor(num(proj.invested)), 0, cost), cost,
+             completions:clamp(Math.floor(num(proj.completions)), 0, 5),
+             remaining:Math.max(0, cost - Math.floor(num(proj.invested))) };
+  }
+  function grantFreeTechLevel(state) {
+    const candidates = TECHS.filter(def => def.branch !== 'race'
+      && projectedResearchLevel(state, def.id) < def.maxLevel
+      && !techMissingPrereq(state, def.id, true).length)
+      .sort((a,b) => researchCost(state, a.id).timeSec - researchCost(state, b.id).timeSec);
+    if (!candidates.length) return null;
+    const def = candidates[0];
+    if (!state.research[def.id]) state.research[def.id] = { level:0 };
+    state.research[def.id].level = Math.min(def.maxLevel, state.research[def.id].level + 1);
+    return def;
+  }
+  function investProject(state, id, amount) {
+    const def = PROJECTS[id];
+    if (!def) return { ok:false, reason:'Neznámý projekt.' };
+    amount = Math.floor(num(amount));
+    if (amount < 1) return { ok:false, reason:'Investuj aspoň 1 fragment.' };
+    if (!state.projects) state.projects = defaultProjects();
+    if (!state.projects[id]) state.projects[id] = { invested:0, completions:0 };
+    const proj = state.projects[id];
+    const cost = projectCost(state, id);
+    const needed = Math.max(0, cost - Math.floor(num(proj.invested)));
+    if (needed <= 0) return { ok:false, reason:'Projekt je připraven k dokončení.' };
+    amount = Math.min(amount, needed);
+    if (state.techFragments < amount)
+      return { ok:false, reason:'Nemáš tolik fragmentů (máš ' + state.techFragments + ', potřeba ' + amount + '). Fragmenty získáš z expedic a bitev.' };
+    state.techFragments -= amount;
+    proj.invested = Math.floor(num(proj.invested)) + amount;
+    let completed = false, rewardText = '';
+    if (proj.invested >= cost) {
+      completed = true;
+      proj.invested = 0;
+      proj.completions = clamp(Math.floor(num(proj.completions)) + 1, 0, 5);
+      if (id === 'ancientArchive') {
+        const free = grantFreeTechLevel(state);
+        state.scienceBankSec = (state.scienceBankSec || 0) + 600;
+        rewardText = free
+          ? 'Technologie ' + free.name + ' úroveň ' + state.research[free.id].level + ' zdarma a výzkumný bonus 10 min vědy.'
+          : 'Všechny dostupné technologie máš – místo toho výzkumný bonus 10 min vědy navíc.';
+        if (!free) state.scienceBankSec += 600;
+      } else if (id === 'prometheus') {
+        rewardText = 'Trvale útok +5 % a obrana +3 % (dokončeno ' + proj.completions + '×).';
+      } else if (id === 'zpmStabilization') {
+        rewardText = 'Trvale kapacita energie +40 a produkce +4 % (dokončeno ' + proj.completions + '×).';
+      }
+      const text = 'Průlomový projekt ' + def.name + ' dokončen. ' + rewardText;
+      pushMessage(state, null, 'Projekt dokončen', text, 'event');
+      pushMissionHistory(state, { type:'research', title:'Projekt – ' + def.name, text, won:true });
+    }
+    return { ok:true, invested:amount, completed, rewardText, project:projectState(state, id) };
+  }
+
+  /* Reverzní inženýrství: pokrok ke konkrétní technologii bez přeskočení předpokladů. */
+  function reverseCandidate(state, branch) {
+    const pool = TECHS.filter(def => def.branch !== 'race'
+      && (!branch || def.branch === branch)
+      && projectedResearchLevel(state, def.id) < def.maxLevel
+      && !techMissingPrereq(state, def.id, true).length);
+    return pool[0] || null;
+  }
+  function attemptReverseEngineering(state, branch, rng, sourceLabel) {
+    rng = typeof rng === 'function' ? rng : Math.random;
+    const candidate = reverseCandidate(state, branch) || reverseCandidate(state, null);
+    if (!candidate) return { ok:false, reason:'Žádná dostupná technologie k reverznímu inženýrství.' };
+    const chance = 0.45;
+    if (rng() >= chance) return { ok:true, gained:false, techId:candidate.id };
+    const queued = (state.researchQueue || []).find(q => q.techId === candidate.id);
+    let text;
+    if (queued) {
+      const cut = Math.round(queued.remainingSec * 0.25);
+      queued.remainingSec = Math.max(5, queued.remainingSec - cut);
+      text = 'Reverzní inženýrství (' + (sourceLabel || 'nález') + '): výzkum ' + candidate.name +
+        ' je o ' + Math.ceil(cut / 60) + ' min rychlejší.';
+    } else {
+      if (!state.reverseDiscounts) state.reverseDiscounts = {};
+      const current = clamp(num(state.reverseDiscounts[candidate.id]), 0, 0.5);
+      state.reverseDiscounts[candidate.id] = clamp(current + 0.25, 0, 0.5);
+      text = 'Reverzní inženýrství (' + (sourceLabel || 'nález') + '): technologie ' + candidate.name +
+        ' bude o ' + Math.round(state.reverseDiscounts[candidate.id] * 100) + ' % levnější a rychlejší.';
+    }
+    pushMissionHistory(state, { type:'research', title:'Reverzní inženýrství – ' + candidate.name, text, won:true });
+    pushMessage(state, null, 'Reverzní inženýrství', text, 'event');
+    return { ok:true, gained:true, techId:candidate.id, text };
+  }
+
+  /* Jaké technologie AI zná: odvozeno z jejího výzkumu větví (prahy podle pořadí v řetězu). */
+  function aiKnownTechLevel(faction, techId) {
+    const def = TECH_BY_ID[techId];
+    if (!def || def.branch === 'race' || !faction) return 0;
+    const branchTechs = TECHS.filter(d => d.branch === def.branch);
+    const index = branchTechs.findIndex(d => d.id === techId);
+    const thresholds = [1, 2, 4, 6, 8, 10, 12];
+    const threshold = thresholds[index] !== undefined ? thresholds[index] : 12 + index * 2;
+    const count = (faction.research && faction.research[def.branch]) || 0;
+    if (count < threshold) return 0;
+    return clamp(1 + Math.floor((count - threshold) / 4), 1, def.maxLevel);
+  }
+  function techTradeCandidate(state, faction) {
+    if (!faction) return null;
+    const pool = TECHS.filter(def => def.branch !== 'race'
+      && aiKnownTechLevel(faction, def.id) > projectedResearchLevel(state, def.id)
+      && projectedResearchLevel(state, def.id) < def.maxLevel
+      && !techMissingPrereq(state, def.id, true).length);
+    return pool[0] || null;
+  }
+  function techExchangeQuote(state, raceId) {
+    const faction = factionOf(state, raceId);
+    const aiRace = raceById(raceId);
+    if (!faction || !aiRace) return { ok:false, reason:'Rasa nebyla nalezena.' };
+    const def = techTradeCandidate(state, faction);
+    if (!def) return { ok:false, reason:aiRace.name + ' nemají technologii, kterou bys mohl převzít (chybí ti předpoklady, nebo už ji máš).' };
+    const base = researchCost(state, def.id);
+    const relationFactor = clamp(1.25 - Math.max(0, faction.relation) / 250
+      - (faction.status === 'alliance' ? 0.2 : faction.status === 'trade' ? 0.1 : 0), 0.6, 1.4);
+    return { ok:true, techId:def.id, techName:def.name, branch:def.branch,
+             aiLevel:aiKnownTechLevel(faction, def.id),
+             cost:{ naquadah:Math.ceil(base.naquadah * 1.2 * relationFactor),
+                    trinium:Math.ceil(base.trinium * 1.2 * relationFactor),
+                    fragments:Math.max(1, base.fragments) } };
+  }
+  function grantTechLevel(state, techId) {
+    const def = TECH_BY_ID[techId]; if (!def) return false;
+    if (!state.research[techId]) state.research[techId] = { level:0 };
+    if (state.research[techId].level >= def.maxLevel) return false;
+    state.research[techId].level++;
+    return true;
+  }
+  function buyTechFromAi(state, raceId) {
+    const faction = factionOf(state, raceId);
+    const aiRace = raceById(raceId);
+    if (!faction || !aiRace) return { ok:false, reason:'Rasa nebyla nalezena.' };
+    if (faction.status === 'war') return { ok:false, reason:'S rasou ve válce technologie nevyměníš. Zkus krádež, nebo nejdřív mír.' };
+    if (faction.relation < -20) return { ok:false, reason:aiRace.name + ' ti kvůli špatným vztahům (' + faction.relation + ') technologii neprodají. Zlepši vztahy darem.' };
+    const quote = techExchangeQuote(state, raceId);
+    if (!quote.ok) return quote;
+    if (state.resources.naquadah < quote.cost.naquadah || state.resources.trinium < quote.cost.trinium
+        || state.techFragments < quote.cost.fragments)
+      return { ok:false, reason:'Výměna technologie ' + quote.techName + ' vyžaduje ' + quote.cost.naquadah +
+        ' Naq, ' + quote.cost.trinium + ' Tri a ' + quote.cost.fragments + ' fragmentů.' };
+    state.resources.naquadah -= quote.cost.naquadah;
+    state.resources.trinium -= quote.cost.trinium;
+    state.techFragments -= quote.cost.fragments;
+    grantTechLevel(state, quote.techId);
+    faction.relation = clamp(faction.relation + 5, -100, 100);
+    gainHeroXp(state, ['diplomat','engineer'], 15);
+    const text = aiRace.name + ' ti předali technologii ' + quote.techName + ' úroveň ' +
+      state.research[quote.techId].level + '. Vztahy se zlepšily na ' + faction.relation + '.';
+    pushMessage(state, raceId, 'Výměna technologií', text, 'diplomacy');
+    pushMissionHistory(state, { type:'research', title:'Technologie od AI – ' + quote.techName, text, won:true });
+    return { ok:true, techId:quote.techId, techName:quote.techName, cost:quote.cost, text };
+  }
+  function stealTechChance(state, faction) {
+    if (!faction) return 0;
+    const powerRatio = faction.power / Math.max(1, playerPower(state));
+    let chance = 0.35 + researchLevel(state, 'sensors') * 0.07
+      + (hasRaceTech(state) && state.raceId === 'tokra' ? 0.2 : 0)
+      + heroBonuses(state).diplomacy * 0.3
+      - clamp((powerRatio - 1) * 0.12, -0.1, 0.25);
+    return clamp(Math.round(chance * 100) / 100, 0.1, 0.8);
+  }
+  function stealTech(state, raceId, rng) {
+    rng = typeof rng === 'function' ? rng : Math.random;
+    const faction = factionOf(state, raceId);
+    const aiRace = raceById(raceId);
+    if (!faction || !aiRace) return { ok:false, reason:'Rasa nebyla nalezena.' };
+    const def = techTradeCandidate(state, faction);
+    if (!def) return { ok:false, reason:aiRace.name + ' nemají technologii, kterou bys mohl ukrást (chybí ti předpoklady, nebo už ji máš).' };
+    if (state.resources.energy < 20) return { ok:false, reason:'Krádež technologie vyžaduje 20 energie na infiltraci.' };
+    state.resources.energy -= 20;
+    const chance = stealTechChance(state, faction);
+    const roll = rng();
+    if (roll < chance) {
+      grantTechLevel(state, def.id);
+      faction.relation = clamp(faction.relation - 5, -100, 100);
+      const text = 'Infiltrace uspěla: ukradl jsi technologii ' + def.name + ' úroveň ' +
+        state.research[def.id].level + ' rase ' + aiRace.name + ', aniž by tě odhalili.';
+      pushMessage(state, null, 'Krádež technologie', text, 'event');
+      pushMissionHistory(state, { type:'research', title:'Ukradená technologie – ' + def.name, text, won:true });
+      return { ok:true, stolen:true, detected:false, techId:def.id, techName:def.name, chance, text };
+    }
+    const detected = roll > 0.85;
+    faction.relation = clamp(faction.relation - (detected ? 35 : 12), -100, 100);
+    let war = false;
+    if (detected && faction.status !== 'war' && (aiRace.aggression >= 0.6 || faction.relation <= -50)) {
+      setDiplomacy(state, faction, 'war', 0); war = true;
+    }
+    const text = detected
+      ? aiRace.name + ' tvou infiltraci odhalili. Vztahy klesly na ' + faction.relation + (war ? ' a jste ve válce.' : '.')
+      : 'Krádež technologie ' + def.name + ' se nezdařila, ale neodhalili tě. Vztahy klesly na ' + faction.relation + '.';
+    pushMessage(state, raceId, 'Krádež technologie', text, 'warning');
+    return { ok:true, stolen:false, detected, war, techId:def.id, techName:def.name, chance, text };
+  }
+  function playerResearchTotal(state) {
+    return RESEARCH_KEYS.reduce((s,k) => s + researchLevel(state, k), 0);
+  }
+  function researchComparison(state) {
+    const player = playerResearchTotal(state);
+    const rows = state.aiFactions.map(f => {
+      const raceDef = raceById(f.raceId);
+      const total = aiResearchTotal(f);
+      return { raceId:f.raceId, name:raceDef ? raceDef.name : f.raceId, total,
+               military:(f.research && f.research.military) || 0,
+               economy:(f.research && f.research.economy) || 0,
+               exploration:(f.research && f.research.exploration) || 0,
+               doctrine:f.doctrine || doctrineForRace(raceDef),
+               aheadBy: total - player };
+    }).sort((a,b) => b.total - a.total);
+    return { player, rows, ahead:rows.filter(r => r.aheadBy > 0).length };
   }
 
   function productionPerMinute(state) {
@@ -666,7 +1080,8 @@
     const capKey = unit.cap;
     const used = UNIT_KEYS.filter(k => UNITS[k].cap === capKey).reduce((s,k) => s + totalUnits(state,k), 0);
     if (used + amount > cap[capKey]) return { ok:false, reason:'Nedostatečná kapacita (' + (capKey === 'barracks' ? 'kasárny' : 'loděnice') + ' ' + used + '/' + cap[capKey] + ').' };
-    const costN = unit.costN * amount, costT = unit.costT * amount;
+    const doctrineCost = doctrineOf(state) === 'scientific' ? 1.1 : 1;
+    const costN = Math.ceil(unit.costN * amount * doctrineCost), costT = Math.ceil(unit.costT * amount * doctrineCost);
     if (state.resources.naquadah < costN || state.resources.trinium < costT) return { ok:false, reason:'Nedostatek surovin.' };
     if (state.unitQueue.length >= 10) return { ok:false, reason:'Fronta výroby je plná.' };
     state.resources.naquadah -= costN; state.resources.trinium -= costT;
@@ -731,9 +1146,15 @@
     const isPlayer = !opts.raceId || opts.raceId === state.raceId;
     const speed = (RACE_SPEED[raceDef.id] || 1)
       * (1 + (isPlayer ? techEffects(state).travelSpeed + heroSpeedBonus(state, opts) : 0));
-    const travelSec = clamp(Math.round((90 + dist * 4.2) / speed), 60, 1800);
+    /* Škála jako v původním SGWG: blízko minuty, daleko desítky minut, jiná galaxie hodiny.
+       dist ~10 → ~9 min, ~25 → ~19 min, ~50 → ~35 min, ~80 → ~76 min,
+       jiná galaxie dist ~150 → ~2,9 h, ~200 → ~4 h (před bonusy rychlosti).
+       Expedice jsou o něco rychlejší než vojenské flotily. */
+    let baseSec = 180 + dist * 38 + Math.max(0, dist - 50) * 45;
+    if (opts.expedition) baseSec *= 0.65;
+    const travelSec = clamp(Math.round(baseSec / speed), 300, 16200);
     const unitCount = opts.units ? UNIT_KEYS.reduce((s, k) => s + (opts.units[k] || 0), 0) : 0;
-    const fuel = Math.ceil(15 + dist * 1.4 + unitCount * 2);
+    const fuel = Math.ceil(20 + dist * 1.1 + unitCount * 1.5);
     return { distance:dist, travelSec, fuel, speed:Math.round(speed * 100) / 100,
              crossGalaxy: !!(from && to && from.galaxy !== to.galaxy) };
   }
@@ -932,7 +1353,7 @@
       });
     });
     const quote = travelQuote(state, planetCoords(state, source.id),
-      { x:anomaly.x, y:anomaly.y, galaxy:anomaly.galaxy }, { units, heroId:hero ? hero.id : null });
+      { x:anomaly.x, y:anomaly.y, galaxy:anomaly.galaxy }, { units, heroId:hero ? hero.id : null, expedition:true });
     if (state.resources.naquadah < quote.fuel) {
       addUnits(state.reserveUnits, units);
       return { ok:false, reason:'Palivo na expedici: ' + quote.fuel + ' Naquadahu.' };
@@ -992,6 +1413,7 @@
       events.push(text);
       return;
     }
+    const formerOwnerId = planet.ownerRaceId;
     const heroAttack = 1 + heroBonuses(state, { fleetId:mission.fleetId }).attack;
     const attack = Math.floor(unitsPower(state, mission.units, true) * heroAttack * strategy.attack * (0.9 + rng() * 0.2));
     const enemy = planet.defensePower;
@@ -1025,6 +1447,13 @@
       (won ? ' Kořist ' + loot.naquadah + ' Naq, ' + loot.trinium + ' Tri. Planeta je tvoje, flotila se vrací.' : ' Přeživší se vrací domů.');
     pushMissionHistory(state, { type:'attack', title:(won ? 'Vítězství' : 'Porážka') + ' – ' + planet.name,
       text, planetId:planet.id, losses, loot, won });
+    if (won) {
+      const enemyFaction = state.aiFactions.find(f => f.raceId === formerOwnerId);
+      const branch = enemyFaction && enemyFaction.research
+        ? BRANCH_KEYS.slice().sort((a,b) => (enemyFaction.research[b] || 0) - (enemyFaction.research[a] || 0))[0]
+        : 'military';
+      attemptReverseEngineering(state, branch, rng, 'bitva u ' + planet.name);
+    }
     pushMessage(state, null, won ? 'Planeta dobyta' : 'Útok odražen', text, won ? 'event' : 'warning');
     events.push(text);
   }
@@ -1080,7 +1509,7 @@
       text = 'Expedice u ' + name + ' získala ' + loot.naquadah + ' Naq, ' + loot.trinium + ' Tri a ' +
         loot.fragments + ' fragmentů.' + foundShip;
     } else {
-      const bankSec = Math.round(240 * riskMult);
+      const bankSec = Math.round(240 * riskMult * (doctrineOf(state) === 'scientific' ? 1.5 : 1));
       loot = { fragments:Math.round(4 * riskMult), scienceBankSec:bankSec };
       state.techFragments += loot.fragments;
       if (state.researchQueue && state.researchQueue.length) {
@@ -1092,6 +1521,7 @@
       text = 'Expedice objevila archiv u ' + name + ': ' + loot.fragments + ' fragmentů a výzkumný bonus ' +
         Math.round(bankSec / 60) + ' min vědy.';
     }
+    if (won && loot) attemptReverseEngineering(state, 'exploration', rng, 'expedice u ' + name);
     if (hero) {
       hero.xp += won ? 25 : 10;
       while (hero.level < 10 && hero.xp >= hero.level * 100) { hero.xp -= hero.level * 100; hero.level++; }
@@ -1319,8 +1749,9 @@
     if (used + amount > cap[unit.cap])
       return { ok:false, reason:'Jednotky se nevejdou: kapacita ' + used + '/' + cap[unit.cap] + '. Postav kasárny/loděnice.' };
     const relationDiscount = clamp(1 - Math.max(0, faction.relation) / 500 - heroBonuses(state).trade, 0.7, 1.15);
-    const costN = Math.ceil(unit.costN * 1.35 * amount * relationDiscount);
-    const costT = Math.ceil(unit.costT * 1.35 * amount * relationDiscount);
+    const doctrineCost = doctrineOf(state) === 'scientific' ? 1.1 : 1;
+    const costN = Math.ceil(unit.costN * 1.35 * amount * relationDiscount * doctrineCost);
+    const costT = Math.ceil(unit.costT * 1.35 * amount * relationDiscount * doctrineCost);
     if (state.resources.naquadah < costN || state.resources.trinium < costT)
       return { ok:false, reason:'Nákup vyžaduje ' + costN + ' Naq a ' + costT + ' Tri.' };
     state.resources.naquadah -= costN; state.resources.trinium -= costT;
@@ -1409,6 +1840,27 @@
   function acceptOffer(state, messageId) {
     const msg = state.messages.find(m => m.id === Number(messageId));
     if (!msg || !msg.offer || msg.status !== 'pending') return { ok:false, reason:'Nabídka už není platná.' };
+    if (msg.offer.type === 'tech') {
+      const faction = factionOf(state, msg.fromRaceId);
+      const def = TECH_BY_ID[msg.offer.techId];
+      if (!faction || !def) return { ok:false, reason:'Nabídka technologie už není platná.' };
+      if (projectedResearchLevel(state, def.id) >= def.maxLevel
+          || techMissingPrereq(state, def.id, true).length)
+        return { ok:false, reason:'Technologii ' + def.name + ' teď nemůžeš převzít (předpoklady nebo maximum).' };
+      const cost = msg.offer.cost || { naquadah:0, trinium:0, fragments:0 };
+      if (state.resources.naquadah < cost.naquadah || state.resources.trinium < cost.trinium
+          || state.techFragments < (cost.fragments || 0))
+        return { ok:false, reason:'Výměna vyžaduje ' + cost.naquadah + ' Naq, ' + cost.trinium +
+          ' Tri a ' + (cost.fragments || 0) + ' fragmentů.' };
+      state.resources.naquadah -= cost.naquadah;
+      state.resources.trinium -= cost.trinium;
+      state.techFragments -= cost.fragments || 0;
+      grantTechLevel(state, def.id);
+      msg.status = 'accepted';
+      faction.relation = clamp(faction.relation + 5, -100, 100);
+      gainHeroXp(state, ['diplomat','engineer'], 15);
+      return { ok:true, tech:true, techId:def.id, techName:def.name };
+    }
     if (msg.offer.type === 'diplomacy') {
       const faction = factionOf(state, msg.fromRaceId);
       if (!faction) return { ok:false, reason:'Rasa už neexistuje.' };
@@ -1438,7 +1890,7 @@
   function haggleOffer(state, messageId, rng) {
     rng = typeof rng === 'function' ? rng : Math.random;
     const msg = state.messages.find(m => m.id === Number(messageId));
-    if (!msg || !msg.offer || msg.offer.type === 'diplomacy' || msg.status !== 'pending')
+    if (!msg || !msg.offer || msg.offer.type === 'diplomacy' || msg.offer.type === 'tech' || msg.status !== 'pending')
       return { ok:false, reason:'O této nabídce nelze smlouvat.' };
     const rounds = msg.offer.haggleRounds || 0;
     if (rounds >= 2) return { ok:false, reason:'Smlouvání je vyčerpáno (max 2 kola).' };
@@ -1501,7 +1953,16 @@
       events.push(aiRace.name + ' posílili armádu.');
     } else if (roll < 0.75) {
       const pending = state.messages.filter(m => m.status === 'pending').length;
-      if (pending < 3) {
+      const techQuote = pending < 3 && faction.status !== 'war' && faction.relation >= -20
+        ? techExchangeQuote(state, faction.raceId) : null;
+      if (techQuote && techQuote.ok && rng() < 0.45) {
+        const text = 'Nabízíme technologii ' + techQuote.techName + ' (naše úroveň ' + techQuote.aiLevel +
+          ') za ' + techQuote.cost.naquadah + ' Naquadahu, ' + techQuote.cost.trinium +
+          ' Trinia a ' + techQuote.cost.fragments + ' fragmentů.';
+        pushMessage(state, faction.raceId, 'Výměna technologií – ' + aiRace.name, text, 'trade',
+          { type:'tech', techId:techQuote.techId, cost:techQuote.cost });
+        events.push('Nabídka technologie od ' + aiRace.name + ': ' + techQuote.techName + '.');
+      } else if (pending < 3) {
         const giveNaq = rng() < 0.5;
         const diplomacy = aiRace.diplomacy * race(state).diplomacy;
         const give = giveNaq ? { resource:'naquadah', amount: Math.round(180 * diplomacy) } : { resource:'trinium', amount: Math.round(120 * diplomacy) };
@@ -1536,7 +1997,7 @@
         const power = Math.round(faction.power * (0.55 + rng() * 0.3));
         const source = ownPlanets[0] || state.planets.find(pl => pl.galaxy === planet.galaxy) || planet;
         const quote = travelQuote(state, planetCoords(state, source.id), planetCoords(state, planet.id), { raceId:faction.raceId });
-        const travelSec = Math.max(240, quote.travelSec);
+        const travelSec = Math.max(600, quote.travelSec);
         state.pendingAttacks.push({ raceId:faction.raceId, planetId:planet.id, sourceId:source.id,
           power, remainingSec:travelSec, totalSec:travelSec });
         const text = aiRace.name + ' vyslali flotilu' +
@@ -1609,6 +2070,11 @@
     if (elapsed <= 0) return events;
     const capped = Math.min(elapsed, OFFLINE_CAP_SEC);
     state.ageSec += capped;
+    state.doctrineCooldownSec = Math.max(0, num(state.doctrineCooldownSec) - capped);
+    playerPlanets(state).forEach(pl => {
+      pl.labSpecCooldownSec = Math.max(0, num(pl.labSpecCooldownSec) - capped);
+    });
+    trimScientists(state);
 
     const prod = productionPerMinute(state);
     const upkeep = upkeepPerMinute(state);
@@ -1701,14 +2167,18 @@
       state.aiFactions.forEach(f => {
         const def = raceById(f.raceId); if (!def) return;
         if (!f.research) f.research = { military:0, economy:0, exploration:0 };
-        f.researchProgress = num(f.researchProgress) + def.research;
+        if (!DOCTRINES[f.doctrine]) f.doctrine = doctrineForRace(def);
+        const doctrineSpeed = f.doctrine === 'scientific' ? 1.25 : 1;
+        f.researchProgress = num(f.researchProgress) + def.research * doctrineSpeed;
         if (f.researchProgress >= 30) {
           f.researchProgress -= 30;
-          const branch = def.aggression >= 0.65 ? 'military'
-            : def.diplomacy >= 1.05 ? 'exploration' : 'economy';
+          const doctrineBranch = DOCTRINES[f.doctrine] && DOCTRINES[f.doctrine].branch;
+          const branch = doctrineBranch || (def.aggression >= 0.65 ? 'military'
+            : def.diplomacy >= 1.05 ? 'exploration' : 'economy');
           if ((f.research[branch] || 0) < 20) {
             f.research[branch]++;
-            f.power += branch === 'military' ? 35 : branch === 'economy' ? 18 : 12;
+            f.power += (branch === 'military' ? 35 : branch === 'economy' ? 18 : 12)
+              + (f.doctrine === 'military' ? 10 : f.doctrine === 'economic' ? 6 : 0);
             if (branch === 'military') {
               state.planets.filter(pl => pl.status === 'ai' && pl.ownerRaceId === f.raceId)
                 .forEach(pl => { pl.defensePower += 12; });
@@ -1781,6 +2251,8 @@
         .slice(0,3).map(q => ({ building:q.building, remainingSec:num(q.remainingSec), totalSec:num(q.totalSec, q.remainingSec) }));
     }
     p.garrison = sanitizeUnits(saved.garrison);
+    p.labSpec = BRANCH_KEYS.includes(saved.labSpec) ? saved.labSpec : null;
+    p.labSpecCooldownSec = clamp(Math.round(num(saved.labSpecCooldownSec)), 0, 86400);
     p.buildsToday = clamp(Math.floor(num(saved.buildsToday)), 0, DAILY_BUILD_LIMIT);
     p.buildDay = typeof saved.buildDay === 'string' ? saved.buildDay : '';
     return p;
@@ -1844,7 +2316,7 @@
   function normalizeState(config, saved, nowMs) {
     const now = nowMs || Date.now();
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return createInitialState(config, now);
-    if (![VERSION, 'v23', 'v21', 'v20'].includes(saved.version)) return migrateOldSave(config, saved, now);
+    if (![VERSION, 'v24', 'v23', 'v21', 'v20'].includes(saved.version)) return migrateOldSave(config, saved, now);
     const fromV20 = saved.version === 'v20';
     const state = createInitialState(config, now);
     state.raceId = raceById(saved.raceId) ? saved.raceId : null;
@@ -1906,6 +2378,7 @@
                          economy:clamp(Math.floor(num(aiResearch.economy)),0,20),
                          exploration:clamp(Math.floor(num(aiResearch.exploration)),0,20) },
               researchProgress: clamp(num(f.researchProgress), 0, 29),
+              doctrine: DOCTRINES[f.doctrine] ? f.doctrine : doctrineForRace(def),
               relation: fromV20
                 ? clamp(Math.round(num(f.relation,50)) * 2 - 100, -100, 100)
                 : clamp(Math.round(num(f.relation, initialRelation(def))), -100, 100),
@@ -1919,7 +2392,13 @@
           fromRaceId: raceById(m.fromRaceId) ? m.fromRaceId : null,
           title: String(m.title || '').slice(0,80), text: String(m.text || '').slice(0,300),
           kind: ['trade','diplomacy','warning','event'].includes(m.kind) ? m.kind : 'event',
-          offer: (m.offer && m.offer.type === 'diplomacy' && DIPLOMACY_STATES[m.offer.status])
+          offer: (m.offer && m.offer.type === 'tech' && TECH_BY_ID[m.offer.techId]
+                    && TECH_BY_ID[m.offer.techId].branch !== 'race')
+            ? { type:'tech', techId:m.offer.techId,
+                cost:{ naquadah:clamp(Math.round(num(m.offer.cost && m.offer.cost.naquadah)),0,1000000),
+                       trinium:clamp(Math.round(num(m.offer.cost && m.offer.cost.trinium)),0,1000000),
+                       fragments:clamp(Math.round(num(m.offer.cost && m.offer.cost.fragments)),0,10000) } }
+            : (m.offer && m.offer.type === 'diplomacy' && DIPLOMACY_STATES[m.offer.status])
             ? { type:'diplomacy', status:m.offer.status }
             : (m.offer && m.offer.give && m.offer.want &&
                   ['naquadah','trinium'].includes(m.offer.give.resource) &&
@@ -2021,6 +2500,41 @@
         : [{ naquadah:70, trinium:142 }]
     };
     if (!state.market.history.length) state.market.history = [{ naquadah:70, trinium:142 }];
+    /* v25: doktrína, vědci, projekty, reverzní slevy. Starší save: doktrína nevolená,
+       vědci rovnoměrně, projekty na nule. */
+    state.doctrine = DOCTRINES[saved.doctrine] ? saved.doctrine : null;
+    state.doctrineCooldownSec = clamp(Math.round(num(saved.doctrineCooldownSec)), 0, 86400);
+    if (saved.scientists && typeof saved.scientists === 'object') {
+      state.scientists = { military:clamp(Math.floor(num(saved.scientists.military)),0,10000),
+                           economy:clamp(Math.floor(num(saved.scientists.economy)),0,10000),
+                           exploration:clamp(Math.floor(num(saved.scientists.exploration)),0,10000) };
+    } else {
+      const total = scientistTotal(state);
+      const each = Math.floor(total / 3);
+      state.scientists = { military:each + (total - each * 3), economy:each, exploration:each };
+    }
+    trimScientists(state);
+    state.projects = defaultProjects();
+    if (saved.projects && typeof saved.projects === 'object') {
+      PROJECT_KEYS.forEach(k => {
+        const proj = saved.projects[k];
+        if (proj && typeof proj === 'object') {
+          state.projects[k] = {
+            completions: clamp(Math.floor(num(proj.completions)), 0, 5),
+            invested: clamp(Math.floor(num(proj.invested)), 0, projectCost(state, k))
+          };
+          /* invested se ořízne až po nastavení completions kvůli ceně dalšího kola */
+          state.projects[k].invested = clamp(state.projects[k].invested, 0, projectCost(state, k));
+        }
+      });
+    }
+    state.reverseDiscounts = {};
+    if (saved.reverseDiscounts && typeof saved.reverseDiscounts === 'object') {
+      Object.keys(saved.reverseDiscounts).forEach(k => {
+        if (TECH_BY_ID[k] && TECH_BY_ID[k].branch !== 'race')
+          state.reverseDiscounts[k] = clamp(num(saved.reverseDiscounts[k]), 0, 0.5);
+      });
+    }
     state.ageSec = Math.max(0, num(saved.ageSec));
     state.aiTimerSec = clamp(num(saved.aiTimerSec), 0, 59);
     state.lastTickAt = num(saved.lastTickAt, now) || now;
@@ -2030,7 +2544,8 @@
 
   return {
     VERSION, UNIT_KEYS, BUILDING_KEYS, RESEARCH_KEYS, LEGACY_RESEARCH_KEYS, RACES, BUILDINGS, UNITS, RESEARCH,
-    TECH_BRANCHES, TECHS, TECH_BY_ID, RACE_TECHS,
+    TECH_BRANCHES, TECHS, TECH_BY_ID, RACE_TECHS, BRANCH_KEYS,
+    DOCTRINES, DOCTRINE_CHANGE_COST, DOCTRINE_COOLDOWN_SEC, PROJECTS, PROJECT_KEYS,
     STRATEGIES, PLANETS, DEFAULT_CONFIG, DAILY_BUILD_LIMIT,
     HERO_ROLES, HERO_ROLE_KEYS, HERO_NAMES, DIPLOMACY_STATES,
     clone, raceById, createInitialState, normalizeState, chooseRace,
@@ -2046,6 +2561,13 @@
     acceptOffer, declineOffer, haggleOffer, exchange, aiTurn, tick, unitName, exploreAnomaly,
     heroDef, heroPool, heroBonuses, activeHeroes, heroRecruitCost, recruitHero, assignHero, gainHeroXp,
     factionOf, playerPower, tradeRoutes, tradeRouteIncome, marketPrices, marketQuote, marketTrade,
-    buyUnitsFromAi, diplomacyAction
+    buyUnitsFromAi, diplomacyAction,
+    doctrineOf, doctrineForRace, chooseDoctrine,
+    scientistTotal, scientistAllocation, scientistAssigned, scientistFree, trimScientists,
+    setScientists, setLabSpecialization, labSpecLevels, branchScienceFactor, branchSpeeds,
+    projectCost, projectState, investProject,
+    attemptReverseEngineering, reverseCandidate,
+    aiKnownTechLevel, techTradeCandidate, techExchangeQuote, buyTechFromAi,
+    stealTechChance, stealTech, playerResearchTotal, researchComparison
   };
 });

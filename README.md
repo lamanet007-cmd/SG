@@ -1,7 +1,7 @@
 # Stellar Command – Velení SGC
 
 Česká browserová strategická hra ve světě Hvězdné brány, inspirovaná SGWG
-(Stargate Webgame) a přizpůsobená na mobil. Aktuální verze **24**.
+(Stargate Webgame) a přizpůsobená na mobil. Aktuální verze **25**.
 
 ## Spuštění
 - Node.js 18 nebo novější
@@ -106,6 +106,29 @@
   a focus zůstávají na místě.
 - **Save:** nový klíč v24, migrace z v23 i starších zachová postup;
   mise, anomálie a historie se inicializují.
+
+## Verze 25 – výzkum do hloubky + lety minuty až hodiny
+- **Doktríny:** vojenská, vědecká, ekonomická a průzkumná. První volba zdarma,
+  změna za suroviny a s cooldownem. Každá zrychlí svou větev výzkumu a dá
+  bonus, ale jinde má postih. AI rasy mají doktrínu podle povahy.
+- **Vědci a laboratoře:** laboratoře dávají vědce, hráč je přes +/− rozdělí
+  mezi vojenskou, ekonomickou a průzkumnou větev. Laboratoř na každé planetě
+  si zvolí specializaci. Rychlost větví i ETA fronty se přepočítají hned.
+- **Průlomové projekty:** Antická databáze, Projekt Prometheus a ZPM
+  stabilizace za fragmenty z expedic, opakovatelné s rostoucí cenou.
+- **Reverzní inženýrství:** po vítězné bitvě a úspěšné expedici šance na
+  slevu/zrychlení konkrétní technologie, bez přeskočení předpokladů.
+- **Technologie v diplomacii:** výměna/koupě technologií od AI, krádež
+  technologie s rizikem odhalení a války, AI občas nabídne technologii sama.
+  Srovnání výzkumu s AI ve Výzkumu i diplomacii.
+- **Časy letu jako v původním SGWG:** blízký cíl minuty (řádově 5–20 min),
+  vzdálený ve stejné galaxii desítky minut (30–90 min), jiná galaxie hodiny
+  (1–4 h). Hyperpohon, velitel, rasa a průzkumná doktrína let zrychlují,
+  ale vzdálený útok nikdy není minutový. Platí pro útok, průzkum, kolonizaci,
+  expedice, posilu i AI flotily; radar tak varuje s velkým předstihem.
+  Před vysláním je vidět let tam, návrat, přílet v čase dne a palivo.
+- **Save:** nový klíč v25, migrace z v24 i starších zachová postup; už
+  letící mise z v24 doběhnou podle původního příletu, neprodlužují se.
 
 ## Nasazení
 Projekt je připraven pro Render jako Node web service (`render.yaml`, free plan).

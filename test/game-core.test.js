@@ -217,7 +217,7 @@ test('AI neútočí na hráče hned na začátku (ochranná lhůta)', () => {
   assert.equal(s.pendingAttacks.length, 0);
 });
 
-test('migrace v19 → v24 zachová postup a nabídne výběr rasy', () => {
+test('migrace v19 → v25 zachová postup a nabídne výběr rasy', () => {
   const old = {
     version: 'v19',
     resources: { naquadah: 3000, trinium: 1500, energy: 40, maxEnergy: 100 },
@@ -233,7 +233,7 @@ test('migrace v19 → v24 zachová postup a nabídne výběr rasy', () => {
     techFragments: 9, battleLogs: [], anomalies: [{ id: 2 }]
   };
   const s = Core.normalizeState(config, old, T0);
-  assert.equal(s.version, 'v24');
+  assert.equal(s.version, 'v25');
   assert.equal(s.needsRaceChoice, true);
   assert.equal(s.resources.naquadah, 3000);
   assert.equal(s.research.weapons.level, 2);
@@ -272,7 +272,7 @@ test('normalizace poškozeného savu', () => {
   assert.equal(s.aiFactions.length, 15);
 });
 
-test('save v24 přežije normalizaci (round-trip)', () => {
+test('save v25 přežije normalizaci (round-trip)', () => {
   const s = fresh('asgard');
   const col = Core.colonizePlanet(s, 'athos', 'home', 10);
   Core.recruitUnit(s, 'infantry', 5);
@@ -425,7 +425,7 @@ test('v21 spojenec neútočí a nákup jednotek od AI respektuje kapacitu', () =
   assert.equal(Core.buyUnitsFromAi(s, 'goauld', 'infantry', 1).ok, false); // válka
 });
 
-test('v24 migrace v20 → v24 zachová postup, přidá hrdiny/vztahy/trh', () => {
+test('v25 migrace v20 → v25 zachová postup, přidá hrdiny/vztahy/trh', () => {
   const v20 = fresh('earth');
   const col3 = Core.colonizePlanet(v20, 'abydos', 'home', 10);
   Core.tick(v20, T0 + (col3.travelSec + 5) * 1000, () => 0.99);
@@ -433,7 +433,7 @@ test('v24 migrace v20 → v24 zachová postup, přidá hrdiny/vztahy/trh', () =>
   delete v20.heroes; delete v20.market;
   v20.aiFactions.forEach(f => { f.relation = 75; delete f.status; });
   const s = Core.normalizeState(config, JSON.parse(JSON.stringify(v20)), T0);
-  assert.equal(s.version, 'v24');
+  assert.equal(s.version, 'v25');
   assert.equal(s.raceId, 'earth');
   assert.equal(s.planets.find(p => p.id === 'abydos').status, 'owned');
   assert.equal(s.heroes.length, 2);
@@ -598,7 +598,7 @@ test('v23 migrace starého výzkumu do stromu bez ztráty bonusů', () => {
   };
   delete saved.researchQueue;
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v24');
+  assert.equal(loaded.version, 'v25');
   assert.equal(loaded.research.weapons.level, 3);
   assert.equal(loaded.research.shields.level, 2);
   assert.equal(loaded.research.hyperdrive.level, 2);
@@ -631,21 +631,31 @@ test('v23 poškozený save: výzkum, fronta i AI výzkum se normalizují', () =>
 });
 
 /* ---------- v24: mise, expedice, radar, problikávání ---------- */
-test('v24 čas letu: vzdálenost, jiná galaxie, hyperpohon a velitel zrychlí', () => {
+test('v25 čas letu: minuty až hodiny podle vzdálenosti, bonusy neudělají vzdálený útok minutový', () => {
   const s = fresh('earth');
-  const near = Core.missionQuote(s, 'home', 'abydos', {});
-  const far = Core.missionQuote(s, 'home', 'langara', {});
-  const cross = Core.missionQuote(s, 'home', 'atlantis', {});
-  assert.ok(near.travelSec >= 120 && near.travelSec <= 300);
-  assert.ok(far.travelSec > near.travelSec);
-  assert.ok(cross.travelSec > far.travelSec && cross.crossGalaxy);
-  assert.ok(cross.fuel > near.fuel);
-  s.research.hyperdrive.level = 5; s.research.hyperdrive2.level = 2;
-  assert.ok(Core.missionQuote(s, 'home', 'abydos', {}).travelSec < near.travelSec);
-  const s2 = fresh('earth');
-  Core.assignHero(s2, "earth-commander", 'fleet', 1);
-  assert.ok(Core.missionQuote(s2, 'home', 'abydos', { fleetId:1 }).travelSec <
-    Core.missionQuote(s2, 'home', 'abydos', {}).travelSec);
+  const near = Core.missionQuote(s, 'home', 'abydos', {});       // blízký cíl, stejná galaxie
+  const far = Core.missionQuote(s, 'home', 'langara', {});       // vzdálený, stejná galaxie
+  const cross = Core.missionQuote(s, 'home', 'atlantis', {});    // jiná galaxie
+  assert.ok(near.travelSec >= 5 * 60 && near.travelSec <= 20 * 60, 'blízko minuty: ' + near.travelSec);
+  assert.ok(far.travelSec >= 30 * 60 && far.travelSec <= 90 * 60, 'daleko desítky minut: ' + far.travelSec);
+  assert.ok(cross.travelSec >= 3600 && cross.travelSec <= 4 * 3600 && cross.crossGalaxy,
+    'jiná galaxie hodiny: ' + cross.travelSec);
+  assert.ok(cross.fuel > near.fuel && cross.fuel < 400, 'palivo škáluje férově');
+  /* Hyperpohon + most + doktrína + velitel zrychlí, ale daleko zůstává v desítkách minut. */
+  s.research.hyperdrive.level = 10; s.research.hyperdrive2.level = 5;
+  s.research.intergalacticBridge.level = 1;
+  Core.chooseDoctrine(s, 'exploration');
+  Core.assignHero(s, "earth-commander", 'fleet', 1);
+  const boostedFar = Core.missionQuote(s, 'home', 'langara', { fleetId:1 });
+  const boostedCross = Core.missionQuote(s, 'home', 'atlantis', { fleetId:1 });
+  assert.ok(boostedFar.travelSec < far.travelSec);
+  assert.ok(boostedFar.travelSec >= 15 * 60, 'vzdálený útok ani s bonusy není minutový');
+  assert.ok(boostedCross.travelSec < cross.travelSec && boostedCross.travelSec >= 30 * 60);
+  /* Expedice je rychlejší než vojenská flotila na stejnou vzdálenost, ale pořád v minutách. */
+  const exp = Core.travelQuote(s, Core.planetCoords(s, 'home'), Core.planetCoords(s, 'langara'),
+    { expedition:true });
+  const mil = Core.missionQuote(s, 'home', 'langara', {});
+  assert.ok(exp.travelSec < mil.travelSec && exp.travelSec >= 5 * 60);
 });
 
 test('v24 odvolání flotily: návrat podle uletěné vzdálenosti, palivo pryč', () => {
@@ -753,7 +763,7 @@ test('v24 radar: AI flotila má čas letu, senzory odhalí sílu, posila brání
   assert.ok(s.missionHistory.some(h => h.type === 'reinforce'));
 });
 
-test('v24 migrace v23 → v24 bez ztráty jednotek, poškozené mise se normalizují', () => {
+test('v25 migrace v23 → v25 bez ztráty jednotek, poškozené mise se normalizují', () => {
   const s = fresh('earth');
   s.fleets[0].units.ship = 4; s.reserveUnits.infantry = 12;
   const saved = JSON.parse(JSON.stringify(s));
@@ -761,7 +771,7 @@ test('v24 migrace v23 → v24 bez ztráty jednotek, poškozené mise se normaliz
   delete saved.missions; delete saved.missionHistory; delete saved.aiMissions;
   saved.anomalies = [{ id:2, name:'Stará', rewardType:'naquadah', rewardValue:500 }];
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v24');
+  assert.equal(loaded.version, 'v25');
   assert.equal(loaded.fleets[0].units.ship, 4);
   assert.equal(loaded.reserveUnits.infantry, 12);
   assert.deepEqual(loaded.missions, []);
@@ -793,4 +803,210 @@ test('v24 UI: tick nepřekresluje celou obrazovku (problikávání)', () => {
   assert.ok(!css.includes('.card{border-radius:20px;box-shadow:0 12px 32px rgba(0,0,0,.32);animation:fadein'),
     'karty nemají fade-in animaci při každém překreslení');
   assert.ok(!css.includes('.tab-content{animation:fadein'), 'záložka nemá fade-in animaci');
+});
+
+/* ---------- v25: výzkum do hloubky ---------- */
+test('v25 doktrína: první volba zdarma, bonus/postih, změna za cenu a cooldown', () => {
+  const s = rich('earth');
+  const attackBefore = Core.techEffects(s).attack;
+  const prodBefore = Core.productionPerMinute(s).naquadah;
+  const milBefore = Core.sciencePerMinute(s, 'military');
+  const first = Core.chooseDoctrine(s, 'military');
+  assert.equal(first.ok, true); assert.equal(first.first, true);
+  assert.ok(Core.techEffects(s).attack > attackBefore);          // útok +10 %
+  assert.ok(Core.productionPerMinute(s).naquadah < prodBefore);  // postih produkce
+  assert.ok(Core.sciencePerMinute(s, 'military') > milBefore);   // vojenská větev rychlejší
+  assert.ok(Core.sciencePerMinute(s, 'economy') < Core.sciencePerMinute(s));
+  /* Okamžitá změna nejde kvůli cooldownu. */
+  assert.equal(Core.chooseDoctrine(s, 'scientific').ok, false);
+  Core.tick(s, T0 + 1000 * 1000, () => 0.99); // cooldown první volby 900 s uplyne
+  const naqBefore = s.resources.naquadah;
+  const change = Core.chooseDoctrine(s, 'scientific');
+  assert.equal(change.ok, true); assert.equal(change.first, false);
+  assert.ok(s.resources.naquadah <= naqBefore - Core.DOCTRINE_CHANGE_COST.naquadah + 500);
+  assert.ok(s.doctrineCooldownSec >= 3500);
+  /* Vědecká doktrína: věda/min roste, jednotky dražší. */
+  const plain = rich('earth');
+  assert.ok(Core.sciencePerMinute(s) > Core.sciencePerMinute(plain));
+  const costPlain = plain.resources.naquadah;
+  Core.recruitUnit(plain, 'infantry', 10);
+  const costSci = s.resources.naquadah;
+  Core.recruitUnit(s, 'infantry', 10);
+  assert.ok(costSci - s.resources.naquadah > costPlain - plain.resources.naquadah);
+  /* AI má doktrínu podle povahy. */
+  assert.equal(Core.factionOf(s, 'goauld').doctrine, 'military');
+  assert.equal(Core.factionOf(s, 'asgard').doctrine, 'scientific');
+});
+
+test('v25 vědci: součet, rychlost větví, ETA fronty, přepočet po ztrátě laboratoře', () => {
+  const s = rich('earth');
+  assert.equal(Core.scientistTotal(s), 10); // laboratoř lvl 1
+  assert.equal(Core.scientistAssigned(s), 10);
+  assert.equal(Core.setScientists(s, 'military', 5).ok, false); // žádní volní
+  const milBefore = Core.sciencePerMinute(s, 'military');
+  const ecoBefore = Core.sciencePerMinute(s, 'economy');
+  assert.equal(Core.setScientists(s, 'economy', -3).ok, true);
+  assert.equal(Core.scientistFree(s), 3);
+  assert.equal(Core.setScientists(s, 'military', 3).ok, true);
+  assert.ok(Core.sciencePerMinute(s, 'military') > milBefore);
+  assert.ok(Core.sciencePerMinute(s, 'economy') < ecoBefore);
+  assert.equal(Core.scientistAssigned(s), Core.scientistTotal(s));
+  /* ETA aktivního výzkumu se přepočítá po přesunu vědců. */
+  const s2 = rich('earth');
+  Core.enqueueResearch(s2, 'weapons');
+  const etaBefore = s2.researchQueue[0].remainingSec;
+  Core.setScientists(s2, 'economy', -3);
+  Core.setScientists(s2, 'exploration', -3);
+  Core.setScientists(s2, 'military', 6);
+  assert.ok(s2.researchQueue[0].remainingSec < etaBefore);
+  /* Ztráta laboratoře: vědci se oříznou, nikdy záporní ani nad součet. */
+  s.planets.find(p => p.id === 'home').buildings.researchLab = 0;
+  Core.tick(s, T0 + 60 * 1000, () => 0.99);
+  assert.equal(Core.scientistTotal(s), 0);
+  assert.equal(Core.scientistAssigned(s), 0);
+});
+
+test('v25 specializace laboratoře: bonus větve a cooldown', () => {
+  const s = rich('earth');
+  const before = Core.sciencePerMinute(s, 'military');
+  assert.equal(Core.setLabSpecialization(s, 'home', 'military').ok, true);
+  assert.ok(Core.sciencePerMinute(s, 'military') > before);
+  assert.equal(Core.setLabSpecialization(s, 'home', 'economy').ok, false); // cooldown
+  assert.equal(Core.setLabSpecialization(s, 'abydos', 'military').ok, false); // není tvoje / bez laboratoře
+  Core.tick(s, T0 + 1900 * 1000, () => 0.99);
+  assert.equal(Core.setLabSpecialization(s, 'home', 'economy').ok, true);
+});
+
+test('v25 projekty: investice fragmentů, dokončení, odměna bez duplicity', () => {
+  const s = rich('earth');
+  s.techFragments = 100;
+  const attackBefore = Core.techEffects(s).attack;
+  const partial = Core.investProject(s, 'prometheus', 5);
+  assert.equal(partial.ok, true); assert.equal(partial.completed, false);
+  assert.equal(s.techFragments, 95);
+  const done = Core.investProject(s, 'prometheus', 50); // investuje jen chybějících 10
+  assert.equal(done.completed, true);
+  assert.equal(s.techFragments, 85);
+  assert.ok(Core.techEffects(s).attack > attackBefore);
+  assert.equal(Core.projectState(s, 'prometheus').completions, 1);
+  assert.ok(Core.projectState(s, 'prometheus').cost > 15); // další kolo dražší
+  /* Antická databáze: technologie zdarma při splnění předpokladů. */
+  const archive = Core.investProject(s, 'ancientArchive', 20);
+  assert.equal(archive.completed, true);
+  assert.ok(Core.playerResearchTotal(s) >= 1);
+  assert.ok(s.scienceBankSec >= 600);
+  /* ZPM stabilizace: energie a produkce. */
+  const energyBefore = Core.energyCapacity(s);
+  assert.equal(Core.investProject(s, 'zpmStabilization', 18).completed, true);
+  assert.equal(Core.energyCapacity(s), energyBefore + 40);
+  /* Bez fragmentů nejde. */
+  s.techFragments = 0;
+  assert.equal(Core.investProject(s, 'prometheus', 1).ok, false);
+});
+
+test('v25 reverzní inženýrství: deterministicky, sleva, bez přeskočení předpokladů', () => {
+  const s = rich('earth');
+  const miss = Core.attemptReverseEngineering(s, 'military', () => 0.99, 'test');
+  assert.equal(miss.gained, false);
+  const hit = Core.attemptReverseEngineering(s, 'military', () => 0.1, 'test');
+  assert.equal(hit.gained, true);
+  assert.equal(hit.techId, 'weapons'); // první dostupná, předpoklady splněné
+  assert.ok(s.reverseDiscounts.weapons >= 0.25);
+  const plain = rich('earth');
+  assert.ok(Core.researchCost(s, 'weapons').timeSec < Core.researchCost(plain, 'weapons').timeSec);
+  assert.ok(Core.researchCost(s, 'weapons').naquadah < Core.researchCost(plain, 'weapons').naquadah);
+  /* Sleva se spotřebuje zařazením výzkumu. */
+  assert.equal(Core.enqueueResearch(s, 'weapons').ok, true);
+  assert.equal(s.reverseDiscounts.weapons, undefined);
+  assert.ok(s.missionHistory.some(h => h.title.includes('Reverzní inženýrství')));
+});
+
+test('v25 diplomacie technologií: výměna, krádež úspěch i odhalení, srovnání', () => {
+  const s = rich('earth');
+  const tollan = Core.factionOf(s, 'tollan');
+  tollan.research.exploration = 6; tollan.relation = 40; tollan.status = 'trade';
+  const quote = Core.techExchangeQuote(s, 'tollan');
+  assert.equal(quote.ok, true);
+  assert.equal(quote.techId, 'sensors');
+  const naqBefore = s.resources.naquadah;
+  const bought = Core.buyTechFromAi(s, 'tollan');
+  assert.equal(bought.ok, true);
+  assert.equal(s.research.sensors.level, 1);
+  assert.ok(s.resources.naquadah < naqBefore);
+  /* Krádež: úspěch podle rng. */
+  const asgard = Core.factionOf(s, 'asgard');
+  asgard.research.military = 6; asgard.relation = 0; asgard.status = 'neutral';
+  s.resources.energy = 100;
+  const stolen = Core.stealTech(s, 'asgard', () => 0.01);
+  assert.equal(stolen.ok, true); assert.equal(stolen.stolen, true);
+  assert.equal(s.research.weapons.level, 1);
+  /* Odhalení: vztahy dolů, agresivní rasa vyhlásí válku. */
+  const goauld = Core.factionOf(s, 'goauld');
+  goauld.research.economy = 6; goauld.relation = 0; goauld.status = 'neutral';
+  const relBefore = goauld.relation;
+  const caught = Core.stealTech(s, 'goauld', () => 0.99);
+  assert.equal(caught.ok, true); assert.equal(caught.stolen, false);
+  assert.equal(caught.detected, true);
+  assert.ok(goauld.relation < relBefore);
+  assert.equal(goauld.status, 'war');
+  /* Srovnání výzkumu. */
+  const cmp = Core.researchComparison(s);
+  assert.equal(cmp.player, Core.playerResearchTotal(s));
+  assert.equal(cmp.rows.length, 15);
+  assert.ok(cmp.rows[0].total >= cmp.rows[cmp.rows.length - 1].total);
+  /* AI nabídka technologie zprávou a její přijetí. */
+  const s2 = rich('earth');
+  const f2 = Core.factionOf(s2, 'tollan');
+  f2.research.exploration = 6; f2.relation = 40; f2.status = 'trade';
+  const q2 = Core.techExchangeQuote(s2, 'tollan');
+  s2.messages.unshift({ id: 999, time: T0, fromRaceId: 'tollan', title: 'Výměna technologií',
+    text: 'Nabízíme ' + q2.techName, kind: 'trade', status: 'pending',
+    offer: { type: 'tech', techId: q2.techId, cost: q2.cost } });
+  const accepted = Core.acceptOffer(s2, 999);
+  assert.equal(accepted.ok, true); assert.equal(accepted.tech, true);
+  assert.equal(s2.research.sensors.level, 1);
+  assert.equal(Core.acceptOffer(s2, 999).ok, false); // podruhé už ne
+});
+
+test('v25 migrace v24 → v25: postup, letící mise bez prodloužení, poškozený save', () => {
+  const s = fresh('earth');
+  s.fleets[0].units.ship = 4; s.techFragments = 12;
+  s.research.weapons.level = 2;
+  /* Letící mise z v24 s krátkým časem doběhne podle původního příletu. */
+  s.missions = [{ id: 7, type: 'attack', phase: 'outbound', recalled: false,
+    sourceId: 'home', targetId: 'chulak', fleetId: 1, strategyId: 'envelop',
+    heroId: null, anomalyId: null, anomalyName: null, risk: null,
+    units: { infantry: 0, universal: 0, ship: 2, capital: 0 }, settlers: 0,
+    travelSec: 180, totalSec: 180, remainingSec: 120, fuel: 40 }];
+  const saved = JSON.parse(JSON.stringify(s));
+  saved.version = 'v24';
+  delete saved.doctrine; delete saved.scientists; delete saved.projects; delete saved.reverseDiscounts;
+  const loaded = Core.normalizeState(config, saved, T0);
+  assert.equal(loaded.version, 'v25');
+  assert.equal(loaded.fleets[0].units.ship, 4);
+  assert.equal(loaded.techFragments, 12);
+  assert.equal(loaded.research.weapons.level, 2);
+  assert.equal(loaded.doctrine, null); // hráč zvolí zdarma
+  assert.equal(Core.scientistAssigned(loaded), Core.scientistTotal(loaded));
+  assert.equal(Core.projectState(loaded, 'prometheus').invested, 0);
+  assert.equal(loaded.missions.length, 1);
+  assert.equal(loaded.missions[0].remainingSec, 120); // neprodlužuje se zpětně
+  assert.equal(loaded.missions[0].travelSec, 180);
+  /* Poškozený v25 save se normalizuje. */
+  const damaged = JSON.parse(JSON.stringify(loaded));
+  damaged.doctrine = 'nesmysl'; damaged.doctrineCooldownSec = -5;
+  damaged.scientists = { military: 999, economy: -3, exploration: 5 };
+  damaged.projects = { prometheus: { invested: 9999, completions: 99 }, nesmysl: { invested: 5 } };
+  damaged.reverseDiscounts = { weapons: 5, nesmysl: 0.3, race_goauld: 0.3 };
+  damaged.planets.find(p => p.id === 'home').labSpec = 'nesmysl';
+  const fixed = Core.normalizeState(config, damaged, T0);
+  assert.equal(fixed.doctrine, null);
+  assert.equal(fixed.doctrineCooldownSec, 0);
+  assert.ok(Core.scientistAssigned(fixed) <= Core.scientistTotal(fixed));
+  assert.ok(Core.scientistAllocation(fixed).economy >= 0);
+  assert.equal(Core.projectState(fixed, 'prometheus').completions, 5);
+  assert.ok(Core.projectState(fixed, 'prometheus').invested <= Core.projectState(fixed, 'prometheus').cost);
+  assert.equal(fixed.reverseDiscounts.weapons, 0.5);
+  assert.equal(fixed.reverseDiscounts.nesmysl, undefined);
+  assert.equal(fixed.planets.find(p => p.id === 'home').labSpec, null);
 });
