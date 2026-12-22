@@ -233,7 +233,7 @@ test('migrace v19 → v25 zachová postup a nabídne výběr rasy', () => {
     techFragments: 9, battleLogs: [], anomalies: [{ id: 2 }]
   };
   const s = Core.normalizeState(config, old, T0);
-  assert.equal(s.version, 'v25');
+  assert.equal(s.version, 'v26');
   assert.equal(s.needsRaceChoice, true);
   assert.equal(s.resources.naquadah, 3000);
   assert.equal(s.research.weapons.level, 2);
@@ -433,7 +433,7 @@ test('v25 migrace v20 → v25 zachová postup, přidá hrdiny/vztahy/trh', () =>
   delete v20.heroes; delete v20.market;
   v20.aiFactions.forEach(f => { f.relation = 75; delete f.status; });
   const s = Core.normalizeState(config, JSON.parse(JSON.stringify(v20)), T0);
-  assert.equal(s.version, 'v25');
+  assert.equal(s.version, 'v26');
   assert.equal(s.raceId, 'earth');
   assert.equal(s.planets.find(p => p.id === 'abydos').status, 'owned');
   assert.equal(s.heroes.length, 2);
@@ -598,7 +598,7 @@ test('v23 migrace starého výzkumu do stromu bez ztráty bonusů', () => {
   };
   delete saved.researchQueue;
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v25');
+  assert.equal(loaded.version, 'v26');
   assert.equal(loaded.research.weapons.level, 3);
   assert.equal(loaded.research.shields.level, 2);
   assert.equal(loaded.research.hyperdrive.level, 2);
@@ -771,7 +771,7 @@ test('v25 migrace v23 → v25 bez ztráty jednotek, poškozené mise se normaliz
   delete saved.missions; delete saved.missionHistory; delete saved.aiMissions;
   saved.anomalies = [{ id:2, name:'Stará', rewardType:'naquadah', rewardValue:500 }];
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v25');
+  assert.equal(loaded.version, 'v26');
   assert.equal(loaded.fleets[0].units.ship, 4);
   assert.equal(loaded.reserveUnits.infantry, 12);
   assert.deepEqual(loaded.missions, []);
@@ -982,7 +982,7 @@ test('v25 migrace v24 → v25: postup, letící mise bez prodloužení, poškoze
   saved.version = 'v24';
   delete saved.doctrine; delete saved.scientists; delete saved.projects; delete saved.reverseDiscounts;
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v25');
+  assert.equal(loaded.version, 'v26');
   assert.equal(loaded.fleets[0].units.ship, 4);
   assert.equal(loaded.techFragments, 12);
   assert.equal(loaded.research.weapons.level, 2);
@@ -1009,4 +1009,296 @@ test('v25 migrace v24 → v25: postup, letící mise bez prodloužení, poškoze
   assert.equal(fixed.reverseDiscounts.weapons, 0.5);
   assert.equal(fixed.reverseDiscounts.nesmysl, undefined);
   assert.equal(fixed.planets.find(p => p.id === 'home').labSpec, null);
+});
+
+/* ---------- v26: kampaň B+C+D ---------- */
+function atlantisReady() {
+  const s = rich('earth');
+  setTech(s, 'sensors', 1); setTech(s, 'hyperdrive', 1);
+  return s;
+}
+function withAtlantis() {
+  const s = atlantisReady();
+  const r = Core.launchAtlantisExpedition(s);
+  assert.equal(r.ok, true);
+  Core.tick(s, T0 + (r.travelSec + 5) * 1000, () => 0.99);
+  assert.equal(s.campaign.atlantis.unlocked, true);
+  return s;
+}
+
+test('v26 etapy v pořadí: bez Atlantis žádné povznesení ani Destiny', () => {
+  const s = rich('earth');
+  assert.equal(Core.campaignStage(s), 1);
+  assert.equal(Core.studyArtifact(s).ok, false);
+  assert.equal(Core.buildIcarus(s).ok, false);
+  assert.equal(Core.dialNinthChevron(s).ok, false);
+  assert.equal(Core.boostShield(s, 40).ok, false);
+  /* Bez hyperpohonu a fragmentů expedice nejde. */
+  const poor = fresh('earth');
+  assert.equal(Core.launchAtlantisExpedition(poor).ok, false);
+  assert.ok(Core.atlantisRequirements(poor).missing.length >= 2);
+  const s2 = withAtlantis();
+  assert.equal(Core.campaignStage(s2), 2);
+  const planet = s2.planets.find(p => p.id === 'atlantis');
+  assert.equal(planet.status, 'owned');
+  assert.equal(planet.galaxy, 'Pegasus');
+  assert.ok(s2.campaign.atlantis.zpm >= 1);
+  assert.ok(s2.campaign.atlantis.shield > 0);
+  assert.ok(s2.campaign.atlantis.drones > 0);
+  assert.equal(s2.campaign.atlantis.wraithAwake, true);
+  assert.ok(s2.campaign.ascension.knowledge >= 10);
+  assert.ok(s2.campaign.ascension.artifacts >= 1);
+  /* Destiny stále zamčená, dokud není poznání 70 %. */
+  assert.equal(Core.buildIcarus(s2).ok, false);
+  assert.ok(Core.destinyRequirements(s2).missing.some(m => m.includes('poznání')));
+});
+
+test('v26 ZPM, štít a drony skutečně brání Atlantis', () => {
+  const s = withAtlantis();
+  const planet = s.planets.find(p => p.id === 'atlantis');
+  const defBefore = Core.defensePower(s, planet);
+  assert.ok(Core.atlantisDefenseBonus(s) > 0);
+  s.campaign.atlantis.shield = 20;
+  s.resources.energy = 100;
+  const boost = Core.boostShield(s, 40);
+  assert.equal(boost.ok, true);
+  assert.equal(s.campaign.atlantis.shield, 40);
+  assert.equal(s.resources.energy, 60);
+  const dronesBefore = s.campaign.atlantis.drones;
+  assert.equal(Core.buildDrones(s, 10).ok, true);
+  assert.equal(s.campaign.atlantis.drones, dronesBefore + 10);
+  assert.ok(Core.defensePower(s, planet) > defBefore - 400);
+  /* Bez ZPM štít posílit nejde, ale město se neztratí a štít jen slábne. */
+  s.campaign.atlantis.zpm = 0; s.campaign.atlantis.zpmCharge = 0;
+  assert.equal(Core.boostShield(s, 40).ok, false);
+  const shieldBefore = s.campaign.atlantis.shield;
+  Core.tick(s, s.lastTickAt + 3600 * 1000, () => 0.99);
+  assert.ok(s.campaign.atlantis.shield < shieldBefore);
+  assert.equal(planet.status, 'owned');
+  /* Projekt ZPM stabilizace dá další ZPM (max 3). */
+  s.techFragments = 100;
+  assert.equal(Core.investProject(s, 'zpmStabilization', 18).completed, true);
+  assert.equal(s.campaign.atlantis.zpm, 1);
+  s.campaign.atlantis.zpm = 3;
+  assert.equal(Core.investProject(s, 'zpmStabilization', 30).completed, true);
+  assert.equal(s.campaign.atlantis.zpm, 3);
+});
+
+test('v26 sklizeň Wraithů: varování, evakuace, odražení i prohra bez soft-locku', () => {
+  const s = withAtlantis();
+  s.campaign.atlantis.cullings = [];
+  s.campaign.atlantis.cullTimerSec = 1;
+  const events = Core.tick(s, s.lastTickAt + 2000, () => 0.5);
+  assert.equal(s.campaign.atlantis.cullings.length, 1);
+  const culling = s.campaign.atlantis.cullings[0];
+  assert.ok(culling.totalSec >= 1800 && culling.remainingSec > 1700); // varování s časem příletu, minuty až hodiny
+  assert.ok(events.some(e => e.includes('Sklizeň Wraithů')) ||
+    s.messages.some(m => m.title.includes('sklizeň')));
+  const planet = s.planets.find(p => p.id === culling.planetId);
+  const popBefore = planet.population;
+  s.resources.energy = 100;
+  const evac = Core.evacuatePlanet(s, planet.id);
+  assert.equal(evac.ok, true);
+  assert.ok(evac.moved > 0);
+  assert.ok(planet.population < popBefore);
+  /* Slabá obrana: sklizeň projde, evakuovaní se vrátí, planeta zůstane hráči. */
+  culling.power = 100000;
+  culling.remainingSec = 1;
+  Core.tick(s, s.lastTickAt + 2000, () => 0.99);
+  assert.equal(s.campaign.atlantis.cullings.length, 0);
+  assert.ok(planet.status === 'owned' || planet.status === 'home');
+  assert.ok(planet.population > popBefore - evac.moved);
+  /* Silná obrana Atlantis: sklizeň odražena, drony/štít nesou ztráty. */
+  s.campaign.atlantis.cullings = [{ id:999, planetId:'atlantis', power:10,
+    remainingSec:1, totalSec:1800, evacuated:false, evacuatedPop:0 }];
+  const survivedBefore = s.campaign.atlantis.cullingsSurvived;
+  Core.tick(s, s.lastTickAt + 2000, () => 0.99);
+  assert.equal(s.campaign.atlantis.cullingsSurvived, survivedBefore + 1);
+  /* Pád štítu Atlantis město nezničí. */
+  s.campaign.atlantis.shield = 5; s.campaign.atlantis.drones = 0;
+  s.campaign.atlantis.cullings = [{ id:1000, planetId:'atlantis', power:100000,
+    remainingSec:1, totalSec:1800, evacuated:false, evacuatedPop:0 }];
+  Core.tick(s, s.lastTickAt + 2000, () => 0.99);
+  const atlantis = s.planets.find(p => p.id === 'atlantis');
+  assert.equal(atlantis.status, 'owned');
+  assert.ok(s.campaign.atlantis.shield >= 9); // nouzový štít 10 %, pak bez ZPM pomalu slábne
+});
+
+test('v26 poznání, artefakty, volby a povznesení s bonusem', () => {
+  const s = withAtlantis();
+  const knowledgeBefore = s.campaign.ascension.knowledge;
+  assert.equal(Core.studyArtifact(s).ok, true);
+  assert.equal(s.campaign.ascension.knowledge, knowledgeBefore + 8);
+  /* Morální volba s důsledky. */
+  s.campaign.pendingChoice = { id:'refugees', kind:'ascension' };
+  const moraleBefore = s.morale;
+  const choice = Core.chooseCampaignOption(s, 'refugees', 'accept');
+  assert.equal(choice.ok, true);
+  assert.ok(s.morale > moraleBefore);
+  assert.equal(s.campaign.pendingChoice, null);
+  assert.equal(Core.chooseCampaignOption(s, 'refugees', 'accept').ok, false);
+  /* Povznesení na 100 % a skutečný bonus produkce/vědy. */
+  const prodBefore = Core.techEffects(s).production;
+  s.campaign.ascension.artifacts = 20;
+  for (let i = 0; i < 12 && !s.campaign.ascension.ascended; i++) Core.studyArtifact(s);
+  assert.equal(s.campaign.ascension.knowledge, 100);
+  assert.equal(s.campaign.ascension.ascended, true);
+  assert.ok(Core.techEffects(s).production >= prodBefore + 0.1);
+  assert.ok(Core.techEffects(s).science >= 0.15);
+});
+
+test('v26 Ori: víra roste, zásah proti převorovi, planeta padá k Ori', () => {
+  const s = withAtlantis();
+  /* Převor na neutrální planetě, víra roste v čase. */
+  s.campaign.ascension.priors = [{ id:1, planetId:'athos' }];
+  s.campaign.ascension.faith = { athos:50 };
+  Core.tick(s, s.lastTickAt + 3600 * 1000, () => 0.99);
+  assert.ok(s.campaign.ascension.faith.athos > 50);
+  /* Zásah diplomacií při nízkém rng uspěje a převora odstraní. */
+  s.resources.naquadah = 10000;
+  const hit = Core.intervenePrior(s, 'athos', 'diplomacy', () => 0.01);
+  assert.equal(hit.ok, true);
+  assert.equal(hit.success, true);
+  assert.equal(s.campaign.ascension.priors.length, 0);
+  assert.ok(s.campaign.ascension.faith.athos < 56);
+  /* Selhaný zásah týmem víru zvýší. */
+  s.campaign.ascension.priors = [{ id:2, planetId:'hoff' }];
+  s.campaign.ascension.faith.hoff = 40;
+  s.resources.energy = 100;
+  const miss = Core.intervenePrior(s, 'hoff', 'team', () => 0.999);
+  assert.equal(miss.success, false);
+  assert.equal(s.campaign.ascension.faith.hoff, 50);
+  /* Víra 100 %: neutrální planeta se přidá k Ori a posílí je. */
+  const oriPowerBefore = Core.factionOf(s, 'ori').power;
+  s.campaign.ascension.faith.hoff = 99;
+  Core.tick(s, s.lastTickAt + 3600 * 1000, () => 0.99);
+  const hoff = s.planets.find(p => p.id === 'hoff');
+  assert.equal(hoff.status, 'ai');
+  assert.equal(hoff.ownerRaceId, 'ori');
+  assert.ok(Core.factionOf(s, 'ori').power > oriPowerBefore);
+  assert.ok(s.campaign.ascension.convertedPlanets >= 1);
+  /* Sangraal vyžaduje povznesení a artefakty. */
+  assert.equal(Core.confrontOri(s, () => 0.5).ok, false);
+  s.campaign.ascension.knowledge = 100; s.campaign.ascension.ascended = true;
+  s.campaign.ascension.artifacts = 2;
+  s.campaign.ascension.faith = { athos:80 };
+  const sangraal = Core.confrontOri(s, () => 0.99);
+  assert.equal(sangraal.ok, true);
+  if (sangraal.success) assert.ok(s.campaign.ascension.faith.athos <= 30);
+});
+
+test('v26 Destiny: Icarus, náboj, devátý chevron, skoky a vítězství, hra pokračuje', () => {
+  const s = withAtlantis();
+  s.campaign.ascension.knowledge = 70;
+  s.resources.naquadah = 100000; s.resources.trinium = 100000; s.techFragments = 50;
+  assert.equal(Core.buildIcarus(s).ok, true);
+  assert.equal(Core.dialNinthChevron(s).ok, false); // ještě se staví
+  Core.tick(s, s.lastTickAt + 1805 * 1000, () => 0.99);
+  assert.equal(s.campaign.destiny.icarusBuilt, true);
+  assert.equal(Core.dialNinthChevron(s).ok, false); // chybí náboj
+  s.resources.energy = 10000;
+  /* Energie je omezená kapacitou, nabíjej po částech jako hráč. */
+  for (let i = 0; i < 20 && s.campaign.destiny.icarusCharge < 400; i++) {
+    s.resources.energy = 10000;
+    assert.equal(Core.chargeIcarus(s, 50).ok, true);
+  }
+  assert.ok(s.campaign.destiny.icarusCharge >= 400);
+  const zpmBefore = s.campaign.atlantis.zpm;
+  assert.ok(zpmBefore >= 1);
+  assert.equal(Core.dialNinthChevron(s).ok, true);
+  assert.equal(s.campaign.atlantis.zpm, zpmBefore - 1);
+  assert.equal(Core.campaignStage(s), 3);
+  assert.equal(s.campaign.destiny.crew, 80);
+  /* Skoky v čase zvyšují signál, zásoby klesají. */
+  const waterBefore = s.campaign.destiny.water;
+  Core.tick(s, s.lastTickAt + 1205 * 1000, () => 0.5);
+  assert.equal(s.campaign.destiny.jumps, 1);
+  assert.ok(s.campaign.destiny.signal > 0);
+  assert.ok(s.campaign.destiny.water < waterBefore);
+  /* Zásobování. */
+  s.resources.naquadah = 100000; s.resources.trinium = 100000; s.resources.energy = 10000;
+  assert.equal(Core.resupplyDestiny(s, 2).ok, true);
+  assert.ok(s.campaign.destiny.water > waterBefore - 1);
+  /* Vítězství na 100 % signálu a hra pokračuje dál. */
+  s.campaign.destiny.signal = 95;
+  s.campaign.destiny.jumpTimerSec = 1;
+  Core.tick(s, s.lastTickAt + 2000, () => 0.99);
+  assert.equal(s.campaign.destiny.signal, 100);
+  assert.equal(s.campaign.destiny.won, true);
+  const jumpsBefore = s.campaign.destiny.jumps;
+  Core.tick(s, s.lastTickAt + 1205 * 1000, () => 0.5);
+  assert.ok(s.campaign.destiny.jumps > jumpsBefore);
+  assert.equal(s.campaign.destiny.won, true);
+});
+
+test('v26 migrace v25 → v26 bez ztráty postupu, poškozená kampaň se normalizuje', () => {
+  const s = fresh('earth');
+  s.fleets[0].units.ship = 3; s.techFragments = 9;
+  s.research.hyperdrive.level = 1;
+  const saved = JSON.parse(JSON.stringify(s));
+  saved.version = 'v25';
+  delete saved.campaign;
+  const loaded = Core.normalizeState(config, saved, T0);
+  assert.equal(loaded.version, 'v26');
+  assert.equal(loaded.fleets[0].units.ship, 3);
+  assert.equal(loaded.techFragments, 9);
+  assert.equal(loaded.campaign.atlantis.unlocked, false);
+  assert.equal(Core.campaignStage(loaded), 1);
+  /* Atlantis dobytá už ve v25 etapu I rovnou odemkne. */
+  const saved2 = JSON.parse(JSON.stringify(saved));
+  saved2.planets.find(p => p.id === 'atlantis').status = 'owned';
+  const loaded2 = Core.normalizeState(config, saved2, T0);
+  assert.equal(loaded2.campaign.atlantis.unlocked, true);
+  assert.ok(loaded2.campaign.atlantis.zpm >= 1);
+  assert.ok(loaded2.campaign.ascension.knowledge >= 10);
+  /* Poškozený v26 save. */
+  const damaged = JSON.parse(JSON.stringify(withAtlantis()));
+  damaged.campaign.atlantis.zpm = 99;
+  damaged.campaign.atlantis.shield = 500;
+  damaged.campaign.atlantis.drones = -5;
+  damaged.campaign.atlantis.cullings = [
+    { planetId:'atlantis', power:500, remainingSec:600 },
+    { planetId:'atlantis', power:500, remainingSec:600 },
+    { planetId:'nesmysl', power:500, remainingSec:600 }];
+  damaged.campaign.ascension.knowledge = 500;
+  damaged.campaign.ascension.faith = { athos:500, nesmysl:50 };
+  damaged.campaign.ascension.priors = [{ planetId:'athos' }, { planetId:'athos' }];
+  damaged.campaign.destiny.dialed = true;
+  damaged.campaign.destiny.signal = 500;
+  damaged.campaign.pendingChoice = { id:'nesmysl' };
+  const fixed = Core.normalizeState(config, damaged, T0);
+  assert.equal(fixed.campaign.atlantis.zpm, 3);
+  assert.equal(fixed.campaign.atlantis.shield, 100);
+  assert.equal(fixed.campaign.atlantis.drones, 0);
+  assert.equal(fixed.campaign.atlantis.cullings.length, 1);
+  assert.equal(fixed.campaign.ascension.knowledge, 100);
+  assert.equal(fixed.campaign.ascension.ascended, true);
+  assert.equal(fixed.campaign.ascension.faith.athos, 100);
+  assert.equal(fixed.campaign.ascension.faith.nesmysl, undefined);
+  assert.equal(fixed.campaign.ascension.priors.length, 1);
+  assert.equal(fixed.campaign.destiny.signal, 100);
+  assert.equal(fixed.campaign.destiny.won, true);
+  assert.equal(fixed.campaign.pendingChoice, null);
+});
+
+test('v26 offline doběhnutí kampaně bez duplicit', () => {
+  const s = withAtlantis();
+  s.campaign.atlantis.cullings = [];
+  s.campaign.atlantis.cullTimerSec = 60;
+  s.campaign.ascension.priors = [];
+  s.campaign.ascension.priorTimerSec = 60;
+  s.campaign.pendingChoice = null;
+  s.campaign.choiceTimerSec = 60;
+  /* 8 hodin offline: sklizeň se naplánuje a vyhodnotí, volba vznikne jen jedna. */
+  Core.tick(s, s.lastTickAt + 8 * 3600 * 1000, () => 0.5);
+  const cullingWarnings = s.messages.filter(m => m.title.includes('sklizeň')).length;
+  assert.ok(cullingWarnings <= 4);
+  assert.ok(s.campaign.atlantis.cullings.length <= 1);
+  assert.ok(s.campaign.ascension.priors.length <= 2);
+  if (s.campaign.pendingChoice)
+    assert.ok(Core.CAMPAIGN_CHOICES.some(x => x.id === s.campaign.pendingChoice.id));
+  /* Opakovaný tick bez času nic neduplikuje. */
+  const missionsBefore = s.missionHistory.length;
+  Core.tick(s, s.lastTickAt, () => 0.5);
+  assert.equal(s.missionHistory.length, missionsBefore);
 });

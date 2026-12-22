@@ -1,7 +1,7 @@
 # Stellar Command – Velení SGC
 
 Česká browserová strategická hra ve světě Hvězdné brány, inspirovaná SGWG
-(Stargate Webgame) a přizpůsobená na mobil. Aktuální verze **25**.
+(Stargate Webgame) a přizpůsobená na mobil. Aktuální verze **26**.
 
 ## Spuštění
 - Node.js 18 nebo novější
@@ -129,6 +129,27 @@
   Před vysláním je vidět let tam, návrat, přílet v čase dne a palivo.
 - **Save:** nový klíč v25, migrace z v24 i starších zachová postup; už
   letící mise z v24 doběhnou podle původního příletu, neprodlužují se.
+
+## Verze 26 – kampaň: Atlantis, povznesení a Destiny
+- **I. Atlantis a Wraithové:** expedice do Pegasu (Hyperpohon I, 1 200 Naq,
+  600 Tri, 5 fragmentů, let v řádu hodin) získá město Antiků jako druhou
+  základnu. ZPM (max 3, z expedic a projektu ZPM stabilizace) dobíjí štít
+  města, drony a štít skutečně brání Atlantis. Probuzení Wraithové posílají
+  sklizně na tvé planety s varováním a časem příletu; obyvatelstvo lze
+  evakuovat a po sklizni se vrátí. Pád štítu město poškodí, ale nezničí.
+- **II. Povznesení a Ori:** poznání Antiků 0–100 % ze studia artefaktů
+  (expedice, projekty, Destiny), výzkumu a morálních voleb s důsledky.
+  Převorové Ori šíří víru po planetách; při 100 % se planeta přidá k Ori
+  a posílí je. Zásah týmem/hrdiny, diplomacií, nebo silou flotil má cenu
+  a riziko. Povznesení dá trvalé bonusy a odemkne Sangraal proti Ori.
+- **III. Destiny a devátý chevron:** základna Icarus (poznání 70 %, stavba
+  30 min), náboj 400 energie a 1 ZPM vytočí devátý chevron. Posádka Destiny
+  přežívá na vodě, vzduchu a energii, loď skáče mezi galaxiemi a signál
+  z počátku vesmíru roste ke 100 % – vítězství kampaně, hra pak pokračuje.
+- **UI:** záložka Kampaň s etapami I/II/III, dalšími kroky a podmínkami,
+  varování sklizní a převorů na Domů, ovládání ťukáním a +/−.
+- **Save:** nový klíč v26, migrace z v25 i starších zachová postup;
+  Atlantis dobytá už ve v25 etapu I rovnou odemkne.
 
 ## Nasazení
 Projekt je připraven pro Render jako Node web service (`render.yaml`, free plan).

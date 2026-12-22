@@ -1,7 +1,7 @@
 'use strict';
-/* Stellar Command v25 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
-const SAVE_KEY = 'stellar_save_v25';
-const OLD_KEYS = ['stellar_save_v24', 'stellar_save_v23', 'stellar_save_v21', 'stellar_save_v20', 'stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
+/* Stellar Command v26 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
+const SAVE_KEY = 'stellar_save_v26';
+const OLD_KEYS = ['stellar_save_v25', 'stellar_save_v24', 'stellar_save_v23', 'stellar_save_v21', 'stellar_save_v20', 'stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
 let state = null;
 let tickHandle = null;
 let saveCounter = 0;
@@ -13,7 +13,8 @@ const ui = {
   recruitQty: { infantry: 10, universal: 2, ship: 1, capital: 1 }, deployFleetId: 1, researchBranch: 'military',
   aiTab: 'diplomacy', marketResource: 'trinium', marketQty: 200, buyUnitQty: 5, selectedPlanetId: null,
   armyTab: 'units', expeditionShips: 2, expeditionHeroId: '', reinforceFleetId: 1, reinforceTargetId: null,
-  researchTab: 'tree', projectInvest: 5
+  researchTab: 'tree', projectInvest: 5,
+  shieldEnergy: 40, droneQty: 10, icarusChargeQty: 100, destinySupplyQty: 1
 };
 const $ = id => document.getElementById(id);
 const fmt = n => Math.floor(Number(n) || 0).toLocaleString('cs-CZ');
@@ -117,6 +118,7 @@ const ICON_PATHS = {
   planets:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM3 15c6 3 12 3 18-3',
   buildings:'M5 21V8l7-5 7 5v13M9 21v-6h6v6',
   army:'M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6l7-3Z',
+  campaign:'M12 3l2 5 5 .7-3.6 3.5.9 5-4.3-2.4L7.7 17.2l.9-5L5 8.7 10 8l2-5Z',
   heroes:'M12 4l2.2 4.8L19 10l-3.5 3.4.8 4.9L12 16l-4.3 2.3.8-4.9L5 10l4.8-1.2L12 4Z',
   ai:'M4 5h16v11H9l-5 4V5Z',
   mineNaquadah:'M12 3l6 9-6 9-6-9 6-9ZM6 12h12',
@@ -434,7 +436,19 @@ function uiSignature() {
     Object.keys(state.reverseDiscounts || {}).sort().join(','),
     state.aiFactions.map(f => GameCore.aiResearchTotal(f)).join(','),
     GameCore.UNIT_KEYS.map(k => GameCore.totalUnits(state, k)).join(','),
-    state.fleets.map(f => GameCore.UNIT_KEYS.map(k => f.units[k]).join('/')).join(',')
+    state.fleets.map(f => GameCore.UNIT_KEYS.map(k => f.units[k]).join('/')).join(','),
+    (() => { const cs = GameCore.campaignStatus(state); return [
+      cs.stage, cs.atlantis.unlocked ? 1 : 0, cs.atlantis.expedition ? 1 : 0,
+      cs.atlantis.zpm, Math.floor(cs.atlantis.shield / 10), cs.atlantis.drones,
+      cs.atlantis.cullings.map(x => x.id + ':' + (x.evacuated ? 1 : 0)).join(','),
+      cs.ascension.knowledge, cs.ascension.artifacts, cs.ascension.ascended ? 1 : 0,
+      cs.ascension.priors.map(x => x.planetId).join(','),
+      Object.keys(cs.ascension.faith).map(k => k + ':' + Math.floor(cs.ascension.faith[k] / 10)).join(','),
+      cs.destiny.icarusBuilt ? 1 : 0, cs.destiny.icarusBuild ? 1 : 0,
+      Math.floor(cs.destiny.icarusCharge / 50), cs.destiny.dialed ? 1 : 0,
+      cs.destiny.jumps, cs.destiny.signal, cs.destiny.won ? 1 : 0,
+      cs.pendingChoice ? cs.pendingChoice.id : ''
+    ].join('|'); })()
   ]);
 }
 function renderTab(preserveScroll) {
@@ -444,14 +458,14 @@ function renderTab(preserveScroll) {
   liveUpdaters = [];
   const picker = state.needsRaceChoice;
   $('race-picker').hidden = !picker;
-  ['home', 'planets', 'buildings', 'army', 'research', 'heroes', 'ai'].forEach(t => {
+  ['home', 'planets', 'buildings', 'army', 'research', 'heroes', 'ai', 'campaign'].forEach(t => {
     $('tab-' + t).hidden = picker || t !== ui.tab;
   });
   document.querySelectorAll('#bottom-nav button').forEach(b => {
     b.classList.toggle('active', b.dataset.tab === ui.tab);
   });
   if (picker) { renderRacePicker(); return; }
-  ({ home: renderHome, planets: renderPlanets, buildings: renderBuildings, army: renderArmy, research: renderResearch, heroes: renderHeroes, ai: renderAi })[ui.tab]();
+  ({ home: renderHome, planets: renderPlanets, buildings: renderBuildings, army: renderArmy, research: renderResearch, heroes: renderHeroes, ai: renderAi, campaign: renderCampaign })[ui.tab]();
   lastSignature = uiSignature();
   if (preserveScroll) {
     window.scrollTo(0, scrollY);
@@ -533,6 +547,7 @@ function renderHome() {
     });
     add(main, button('Poslat posilu / mise', () => { ui.armyTab = 'missions'; switchTab('army'); }, 'primary'));
   }
+  renderCampaignHome(c);
   if (state.missions && state.missions.length) {
     const missionCard = card(c, 'Aktivní mise');
     state.missions.forEach(m => renderMissionLine(missionCard, m, false));
@@ -607,6 +622,260 @@ function planetBonusText(planet) {
   if (b.morale) parts.push('morálka +' + b.morale);
   return parts.length ? 'Bonus: ' + parts.join(', ') : 'Bez zvláštního bonusu';
 }
+
+/* ===== v26 kampaň: Atlantis / Povznesení a Ori / Destiny ===== */
+function campaignWarnings(parent) {
+  const camp = GameCore.campaignStatus(state);
+  camp.atlantis.cullings.forEach(culling => {
+    const planet = state.planets.find(p => p.id === culling.planetId);
+    liveText(parent, '', () => '⚠ Sklizeň Wraithů míří na planetu ' + (planet ? planet.name : '?') +
+      ' (síla ~' + culling.power + '), přílet za ' + fmtTime(culling.remainingSec) +
+      '. Tvá obrana: ' + fmt(GameCore.defensePower(state, planet)) +
+      (culling.evacuated ? '. Obyvatelstvo evakuováno.' : '. Evakuuj v Kampani, nebo posil obranu.'));
+  });
+  camp.ascension.priors.forEach(prior => {
+    const planet = state.planets.find(p => p.id === prior.planetId);
+    liveText(parent, '', () => '⚠ Převor Ori na planetě ' + (planet ? planet.name : '?') +
+      ' šíří víru (' + fmt(state.campaign.ascension.faith[prior.planetId] || 0) +
+      ' %). Při 100 % se planeta přidá k Ori – zasáhni v Kampani.');
+  });
+  if (camp.pendingChoice)
+    add(parent, node('p', '', 'Rozhodnutí čeká: ' + camp.pendingChoice.title + ' – rozhodni v Kampani.'));
+  return camp;
+}
+function renderCampaignHome(parent) {
+  const camp = campaignWarnings(parent);
+  const c = card(parent, 'Kampaň');
+  row(c, 'I. Atlantis', camp.atlantis.unlocked
+    ? 'ZPM ' + camp.atlantis.zpm + ' · štít ' + camp.atlantis.shield + ' % · drony ' + camp.atlantis.drones
+    : camp.atlantis.expedition ? 'expedice letí' : 'zatím nezískána');
+  row(c, 'II. Povznesení a Ori', camp.ascension.unlocked
+    ? 'poznání ' + camp.ascension.knowledge + ' %' + (camp.ascension.ascended ? ' · povzneseno' : '') +
+      ' · artefakty ' + camp.ascension.artifacts
+    : 'odemkne se po Atlantis');
+  row(c, 'III. Destiny', camp.destiny.won ? 'signál rozluštěn – vítězství!'
+    : camp.destiny.dialed ? 'signál ' + camp.destiny.signal + ' % · skoky ' + camp.destiny.jumps
+    : camp.destiny.icarusBuilt ? 'Icarus stojí, náboj ' + camp.destiny.icarusCharge + '/' + camp.destiny.chargeNeeded
+    : 'zatím zamčeno');
+  add(c, node('p', 'muted', 'Další krok: ' +
+    (!camp.atlantis.unlocked ? camp.atlantis.next
+      : !camp.destiny.dialed && camp.destiny.unlocked ? camp.destiny.next
+      : camp.ascension.next)));
+  add(c, button('Otevřít kampaň', () => switchTab('campaign'), 'primary'));
+}
+function renderCampaign() {
+  const c = $('campaign-content');
+  c.replaceChildren();
+  const camp = GameCore.campaignStatus(state);
+  const head = card(c, 'Kampaň – tři etapy');
+  add(head, node('p', 'muted',
+    'I. Atlantis a Wraithové → II. Povznesení a Ori → III. Destiny a devátý chevron. ' +
+    'Každá etapa odemyká další.'));
+  row(head, 'Aktuální etapa', camp.destiny.won ? 'vítězství, hra pokračuje' : 'etapa ' + camp.stage + ' ze 3');
+  campaignWarnings(head);
+  if (camp.pendingChoice) {
+    const choice = card(c, 'Rozhodnutí: ' + camp.pendingChoice.title);
+    add(choice, node('p', '', camp.pendingChoice.text));
+    camp.pendingChoice.options.forEach(opt => {
+      add(choice, button(opt.label + ' – ' + opt.desc, () => {
+        const r = GameCore.chooseCampaignOption(state, camp.pendingChoice.id, opt.id);
+        runAction(r, r.ok ? r.text : '');
+      }, 'primary'));
+    });
+  }
+
+  /* I. Atlantis */
+  const at = card(c, 'I. Atlantis a Wraithové');
+  if (!camp.atlantis.unlocked && !camp.atlantis.expedition) {
+    const req = GameCore.atlantisRequirements(state);
+    add(at, node('p', '', 'Expedice do Pegasu získá město Antiků jako druhou základnu: ZPM, štít, ' +
+      'drony a artefakt. Pozor, probudí Wraithy a začnou sklizně na tvé planety.'));
+    row(at, 'Cena', fmt(req.cost.naquadah) + ' Naq · ' + fmt(req.cost.trinium) + ' Tri · ' +
+      req.cost.fragments + ' fragmentů');
+    row(at, 'Podmínka', 'výzkum Hyperpohon I');
+    liveText(at, '', () => 'Let na Atlantis: ' + travelText(req.quote, false) + '.');
+    if (req.missing.length) add(at, node('p', 'locked-text', 'Chybí: ' + req.missing.join(', ') + '.'));
+    const b = add(at, button('Vyslat expedici na Atlantis', () => {
+      const r = GameCore.launchAtlantisExpedition(state);
+      if (runAction(r, 'Expedice na Atlantis vyrazila. Přílet za ' + fmtTime(r.travelSec || 0) + '.'))
+        showGateAnimation('Expedice Atlantis');
+    }, 'primary'));
+    b.disabled = !!req.missing.length;
+  } else if (camp.atlantis.expedition) {
+    liveText(at, '', () => 'Expedice letí na Atlantis, přílet za ' +
+      fmtTime(state.campaign.atlantis.expedition.remainingSec) + ' (v ' +
+      arrivalClock(state.campaign.atlantis.expedition.remainingSec) + ').');
+    liveProgress(at, () => 1 - state.campaign.atlantis.expedition.remainingSec /
+      Math.max(1, state.campaign.atlantis.expedition.totalSec));
+  } else {
+    const planet = state.planets.find(p => p.id === 'atlantis');
+    row(at, 'ZPM', camp.atlantis.zpm + ' / 3 · náboj ' + camp.atlantis.zpmCharge + ' %');
+    liveText(at, '', () => 'Štít města: ' + fmt(state.campaign.atlantis.shield) + ' % · drony: ' +
+      state.campaign.atlantis.drones + ' · obrana Atlantis celkem: ' +
+      fmt(GameCore.defensePower(state, planet)) + ' (štít+drony +' +
+      fmt(GameCore.atlantisDefenseBonus(state)) + ').');
+    liveProgress(at, () => state.campaign.atlantis.shield / 100);
+    row(at, 'Odražených sklizní', String(camp.atlantis.cullingsSurvived));
+    add(at, node('p', 'muted', 'Štít se dobíjí ze ZPM (5 %/h, ZPM se tím vybíjí). ' +
+      'Další ZPM získáš z expedic a projektu ZPM stabilizace. Bez ZPM štít slábne, město ale neztratíš.'));
+    const shieldRow = add(at, node('div', 'row'));
+    add(shieldRow, node('span', '', 'Posílit štít energií'));
+    add(shieldRow, stepper(ui.shieldEnergy, 10, 10, 100, v => { ui.shieldEnergy = v; renderCampaign(); }, ' energie'));
+    add(at, button('Posílit štít (+' + Math.floor(ui.shieldEnergy / 2) + ' %)', () => {
+      const r = GameCore.boostShield(state, ui.shieldEnergy);
+      runAction(r, r.ok ? 'Štít Atlantis posílen na ' + fmt(r.shield) + ' %.' : '');
+    }, 'primary'));
+    const droneRow = add(at, node('div', 'row'));
+    add(droneRow, node('span', '', 'Vyrobit drony'));
+    add(droneRow, stepper(ui.droneQty, 5, 5, 50, v => { ui.droneQty = v; renderCampaign(); }, ' ks'));
+    add(at, node('p', 'muted', 'Cena: ' + fmt(ui.droneQty * 40) + ' Naq · ' + fmt(ui.droneQty * 20) +
+      ' Tri · ' + fmt(ui.droneQty * 2) + ' energie. Každý dron +4 obrany Atlantis.'));
+    add(at, button('Vyrobit ' + ui.droneQty + ' dronů', () => {
+      const r = GameCore.buildDrones(state, ui.droneQty);
+      runAction(r, r.ok ? 'Drony vyrobeny, celkem ' + r.drones + '.' : '');
+    }, 'primary'));
+    camp.atlantis.cullings.forEach(culling => {
+      const target = state.planets.find(p => p.id === culling.planetId);
+      const warn = card(c, '⚠ Sklizeň – ' + (target ? target.name : '?'));
+      liveText(warn, '', () => 'Úlové lodě Wraithů (síla ~' + culling.power + ') dorazí za ' +
+        fmtTime(culling.remainingSec) + ' (v ' + arrivalClock(culling.remainingSec) +
+        '). Tvá obrana: ' + fmt(GameCore.defensePower(state, target)) + '.');
+      if (culling.evacuated)
+        add(warn, node('p', 'muted', 'Obyvatelstvo je evakuováno (' + culling.evacuatedPop +
+          ' tis.), po sklizni se vrátí.'));
+      else
+        add(warn, button('Evakuovat obyvatelstvo (20 energie)', () => {
+          const r = GameCore.evacuatePlanet(state, culling.planetId);
+          runAction(r, r.ok ? r.text : '');
+        }, 'primary'));
+      add(warn, button('Poslat posilu z Armády', () => {
+        ui.armyTab = 'missions'; switchTab('army');
+      }));
+    });
+  }
+
+  /* II. Povznesení a Ori */
+  const asc = card(c, 'II. Povznesení a Ori');
+  if (!camp.ascension.unlocked) {
+    add(asc, node('p', 'muted', 'Odemkne se po získání Atlantis. Poznání Antiků, artefakty, ' +
+      'morální volby a převorové Ori šířící víru po planetách.'));
+  } else {
+    liveText(asc, '', () => 'Poznání Antiků: ' + fmt(state.campaign.ascension.knowledge) +
+      ' % · artefakty: ' + state.campaign.ascension.artifacts +
+      (state.campaign.ascension.ascended ? ' · POVZNESENO (produkce +10 %, věda +15 %)' : ''));
+    liveProgress(asc, () => state.campaign.ascension.knowledge / 100);
+    add(asc, node('p', 'muted', 'Poznání roste studiem artefaktů (+8), výzkumem (+1 za technologii) ' +
+      'a volbami. Artefakty padají z expedic a projektů. Při 100 % nastane povznesení.'));
+    const study = add(asc, button('Prostudovat artefakt (+8 % poznání)', () => {
+      const r = GameCore.studyArtifact(state);
+      runAction(r, r.ok ? r.text : '');
+    }, 'primary'));
+    study.disabled = camp.ascension.artifacts < 1;
+    row(asc, 'Planety ztracené Ori', String(camp.ascension.convertedPlanets));
+    row(asc, 'Vítězství nad Ori', String(camp.ascension.oriDefeated));
+    const faithPlanets = Object.keys(camp.ascension.faith)
+      .filter(id => camp.ascension.faith[id] > 0);
+    if (faithPlanets.length) {
+      add(asc, node('p', '', 'Víra Ori na planetách:'));
+      faithPlanets.forEach(id => {
+        const planet = state.planets.find(p => p.id === id);
+        liveText(asc, '', () => (planet ? planet.name : id) + ': ' +
+          fmt(state.campaign.ascension.faith[id] || 0) + ' %' +
+          (camp.ascension.priors.some(pr => pr.planetId === id) ? ' (převor přítomen, roste)' : ' (klesá)'));
+      });
+    }
+    camp.ascension.priors.forEach(prior => {
+      const planet = state.planets.find(p => p.id === prior.planetId);
+      const pc = card(c, '⚠ Převor Ori – ' + (planet ? planet.name : '?'));
+      liveText(pc, '', () => 'Víra ' + fmt(state.campaign.ascension.faith[prior.planetId] || 0) +
+        ' % a roste. Při 100 % se planeta přidá k Ori a posílí je.');
+      add(pc, node('p', 'muted', 'Zásah týmem: 30 energie, riziko ztrát. Diplomacie: 300 Naq, ' +
+        'poznání +. Síla flotil: víra −60, ale morálka −4 a válka s Ori.'));
+      const btns = add(pc, node('div', 'btn-row'));
+      add(btns, button('Tým a hrdinové', () => {
+        const r = GameCore.intervenePrior(state, prior.planetId, 'team');
+        runAction(r, r.ok ? r.text : '');
+      }));
+      add(btns, button('Diplomacie', () => {
+        const r = GameCore.intervenePrior(state, prior.planetId, 'diplomacy');
+        runAction(r, r.ok ? r.text : '');
+      }));
+      add(btns, button('Síla flotil', () => {
+        const r = GameCore.intervenePrior(state, prior.planetId, 'force');
+        runAction(r, r.ok ? r.text : '');
+      }));
+    });
+    add(asc, node('p', 'muted', 'Sangraal – přímý střet s Ori: vyžaduje povznesení a 2 artefakty. ' +
+      'Výhra srazí víru o 50 % a moc Ori na polovinu.'));
+    add(asc, button('Použít Sangraal proti Ori', () => {
+      const r = GameCore.confrontOri(state);
+      runAction(r, r.ok ? r.text : '');
+    }, 'primary'));
+  }
+
+  /* III. Destiny */
+  const de = card(c, 'III. Destiny a devátý chevron');
+  if (camp.destiny.won)
+    add(de, node('p', '', '🏆 Signál z počátku vesmíru rozluštěn – vítězství kampaně! ' +
+      'Hra pokračuje, Destiny dál skáče a nosí fragmenty a artefakty.'));
+  if (!camp.destiny.dialed) {
+    add(de, node('p', '', 'Základna Icarus, obrovská energie a 1 ZPM otevřou devátý chevron ' +
+      'na loď Destiny. Podmínka: poznání Antiků aspoň 70 %.'));
+    if (camp.destiny.missing.length)
+      add(de, node('p', 'locked-text', 'Chybí: ' + camp.destiny.missing.join(', ') + '.'));
+    if (!camp.destiny.icarusBuilt && !camp.destiny.icarusBuild) {
+      row(de, 'Stavba Icaru', '3 000 Naq · 1 800 Tri · 10 fragmentů · 30 min');
+      const b = add(de, button('Postavit základnu Icarus', () => {
+        const r = GameCore.buildIcarus(state);
+        runAction(r, r.ok ? 'Stavba Icaru začala, hotovo za ' + fmtTime(r.buildSec) + '.' : '');
+      }, 'primary'));
+      b.disabled = !camp.destiny.unlocked;
+    } else if (camp.destiny.icarusBuild) {
+      liveText(de, '', () => 'Icarus se staví, hotovo za ' +
+        fmtTime(state.campaign.destiny.icarusBuild.remainingSec) + '.');
+      liveProgress(de, () => 1 - state.campaign.destiny.icarusBuild.remainingSec /
+        Math.max(1, state.campaign.destiny.icarusBuild.totalSec));
+    } else {
+      liveText(de, '', () => 'Náboj Icaru: ' + state.campaign.destiny.icarusCharge + ' / ' +
+        camp.destiny.chargeNeeded + ' · ZPM: ' + camp.atlantis.zpm + ' (vytočení spotřebuje 1).');
+      liveProgress(de, () => state.campaign.destiny.icarusCharge / camp.destiny.chargeNeeded);
+      const chargeRow = add(de, node('div', 'row'));
+      add(chargeRow, node('span', '', 'Nabít Icarus'));
+      add(chargeRow, stepper(ui.icarusChargeQty, 50, 50, 400,
+        v => { ui.icarusChargeQty = v; renderCampaign(); }, ' energie'));
+      add(de, button('Přidat ' + ui.icarusChargeQty + ' energie do Icaru', () => {
+        const r = GameCore.chargeIcarus(state, ui.icarusChargeQty);
+        runAction(r, r.ok ? 'Náboj Icaru: ' + r.charge + ' / ' + camp.destiny.chargeNeeded + '.' : '');
+      }, 'primary'));
+      add(de, button('Vytočit devátý chevron', () => {
+        const r = GameCore.dialNinthChevron(state);
+        if (runAction(r, r.ok ? r.text : '')) showGateAnimation('Devátý chevron – Destiny');
+      }, 'primary'));
+    }
+  } else {
+    liveText(de, '', () => 'Posádka Destiny: ' + state.campaign.destiny.crew + ' lidí · skoky: ' +
+      state.campaign.destiny.jumps + ' · další skok za ' +
+      fmtTime(state.campaign.destiny.jumpTimerSec) + '.');
+    liveText(de, '', () => 'Signál z počátku vesmíru: ' + fmt(state.campaign.destiny.signal) + ' %');
+    liveProgress(de, () => state.campaign.destiny.signal / 100);
+    liveText(de, '', () => 'Voda ' + fmt(state.campaign.destiny.water) + ' % · vzduch ' +
+      fmt(state.campaign.destiny.air) + ' % · energie ' + fmt(state.campaign.destiny.energy) +
+      ' %. Když zásoby dojdou, posádka umírá (min. 20 přežije, hra se nezasekne).');
+    const supplyRow = add(de, node('div', 'row'));
+    add(supplyRow, node('span', '', 'Balíčky zásob'));
+    add(supplyRow, stepper(ui.destinySupplyQty, 1, 1, 5,
+      v => { ui.destinySupplyQty = v; renderCampaign(); }, '×'));
+    add(de, node('p', 'muted', 'Cena: ' + fmt(ui.destinySupplyQty * 100) + ' Naq · ' +
+      fmt(ui.destinySupplyQty * 50) + ' Tri · ' + fmt(ui.destinySupplyQty * 10) +
+      ' energie. Každý balíček voda +12 %, vzduch +10 %, energie +10 %.'));
+    add(de, button('Poslat zásoby na Destiny', () => {
+      const r = GameCore.resupplyDestiny(state, ui.destinySupplyQty);
+      runAction(r, r.ok ? 'Zásoby doručeny: voda ' + fmt(r.water) + ' %, vzduch ' +
+        fmt(r.air) + ' %, energie ' + fmt(r.energy) + ' %.' : '');
+    }, 'primary'));
+  }
+}
+
 
 function renderPlanets() {
   const c = $('planets-content');
