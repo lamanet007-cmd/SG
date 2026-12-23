@@ -1,7 +1,8 @@
 'use strict';
-/* Stellar Command v29.1 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
-const SAVE_KEY = 'stellar_save_v27';
-const OLD_KEYS = ['stellar_save_v26', 'stellar_save_v25', 'stellar_save_v24', 'stellar_save_v23', 'stellar_save_v21', 'stellar_save_v20', 'stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
+/* Stellar Command v30 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
+const SAVE_KEY = 'stellar_save_v30';
+const V27_KEY = 'stellar_save_v27';
+const OLD_KEYS = [V27_KEY, 'stellar_save_v26', 'stellar_save_v25', 'stellar_save_v24', 'stellar_save_v23', 'stellar_save_v21', 'stellar_save_v20', 'stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
 let state = null;
 let tickHandle = null;
 let saveCounter = 0;
@@ -76,9 +77,23 @@ function chips(parent, options, active, onPick) {
   });
   return wrap;
 }
+let audioCtx = null;
+function feedback(ok) {
+  if (!state || !state.settings) return;
+  if (state.settings.vibration && !reducedMotion() && navigator.vibrate)
+    navigator.vibrate(ok ? 25 : [40, 40, 40]);
+  if (!state.settings.sound) return;
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain();
+    osc.frequency.value = ok ? 660 : 220; gain.gain.value = 0.04;
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    osc.start(); osc.stop(audioCtx.currentTime + 0.09);
+  } catch (error) { /* zvuk je jen doplněk */ }
+}
 function runAction(result, success) {
-  if (!result.ok) { notify(result.reason); return false; }
-  saveGame(); renderAll(); notify(success);
+  if (!result.ok) { notify(result.reason); feedback(false); return false; }
+  saveGame(); renderAll(); notify(success); feedback(true);
   return true;
 }
 /* Cílené aktualizace odpočtů: tick nikdy nepřekresluje celou obrazovku
@@ -165,45 +180,6 @@ function svgIcon(name, className) {
 }
 function reducedMotion() {
   return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
-function gateRing(className) {
-  const ring = node('div', 'gate-ring ' + (className || ''));
-  add(ring, node('div', 'gate-pool'));
-  for (let i = 0; i < 9; i++) {
-    const chevron = add(ring, node('span', 'chevron'));
-    chevron.style.transform = 'rotate(' + (i * 40) + 'deg) translateY(calc(var(--gate-size) / -2 + 7px))';
-    chevron.style.animationDelay = (i * 0.09) + 's';
-  }
-  return ring;
-}
-function showGateAnimation(label) {
-  const old = document.querySelector('.gate-overlay');
-  if (old) old.remove();
-  const overlay = add(document.body, node('div', 'gate-overlay'));
-  overlay.setAttribute('role', 'status');
-  add(overlay, gateRing('opening'));
-  add(overlay, node('div', 'gate-overlay-label', label));
-  window.setTimeout(() => overlay.remove(), reducedMotion() ? 250 : 1250);
-}
-function gateVisual(homePlanet, race, prod) {
-  const wrap = node('section', 'gate-hero card');
-  const stage = add(wrap, node('div', 'gate-stage'));
-  add(stage, gateRing(''));
-  const center = add(stage, node('div', 'gate-center'));
-  add(center, node('strong', '', homePlanet ? homePlanet.name : 'Domovský svět'));
-  add(center, node('span', '', race ? race.name : ''));
-  const heg = GameCore.hegemony(state);
-  let player = 0, total = 0;
-  Object.keys(heg).forEach(g => { player += heg[g].player; total += heg[g].total; });
-  const stats = add(wrap, node('div', 'gate-stats'));
-  [['Produkce', '+' + fmt1(prod.naquadah) + ' Naq/min'],
-   ['Hegemonie', total ? Math.round(player / total * 100) + ' %' : '—'],
-   ['Morálka', fmt(state.morale) + ' %']].forEach(pair => {
-    const item = add(stats, node('div', 'gate-stat'));
-    add(item, node('span', '', pair[0]));
-    add(item, node('strong', '', pair[1]));
-  });
-  return wrap;
 }
 const PLANET_POS = {
   home:[18,18], tollana:[40,12], p3x797:[62,20], edora:[84,14], abydos:[24,42],
@@ -465,7 +441,12 @@ function uiSignature() {
     state.missionHistory ? state.missionHistory.length : 0,
     state.aiFactions.map(f => f.status + ':' + f.relation).join(','),
     Math.round(state.market.priceTrinium),
-    state.heroes.map(h => h.id + ':' + h.level + ':' + h.assignment.type).join(','),
+    state.heroes.map(h => h.id + ':' + h.level + ':' + h.assignment.type + ':' +
+      Math.ceil((h.abilityCooldownSec || 0) / 60) + ':' + Math.ceil((h.injuredSec || 0) / 60) + ':' +
+      Object.values(h.equipment || {}).join('/')).join(','),
+    JSON.stringify([state.tasks, state.event && state.event.pending, state.stats,
+      state.milestonesClaimed, state.achievementsClaimed, state.equipmentInventory,
+      state.victory, state.difficulty, state.nextDifficulty, state.settings, state.ngPlus]),
     state.doctrine || '',
     GameCore.scientistAllocation(state).military + '/' + GameCore.scientistAllocation(state).economy + '/' + GameCore.scientistAllocation(state).exploration,
     GameCore.PROJECT_KEYS.map(k => { const pr = GameCore.projectState(state, k); return pr.invested + ':' + pr.completions; }).join(','),
@@ -549,6 +530,12 @@ function renderRacePicker() {
   $('race-picker-note').textContent = migrated
     ? 'Našli jsme tvou starší uloženou hru – suroviny, planety, výzkum i jednotky zůstávají. Jen si zvol rasu.'
     : '16 ras ve 3 galaxiích. Ostatní rasy řídí AI – kolonizují, zbrojí, obchodují a válčí.';
+  add(list, node('p', 'muted', 'Obtížnost nové hry (AI růst, agresivita, události a odměny):'));
+  chips(list, Object.keys(GameCore.DIFFICULTIES).map(k => ({
+    label: GameCore.DIFFICULTIES[k].name, value: k
+  })), state.difficulty || 'normal', value => {
+    GameCore.setDifficulty(state, value); saveGame(); renderTab(true);
+  });
   GameCore.RACES.forEach(race => {
     const b = button('', () => {
       const result = GameCore.chooseRace(state, race.id);
@@ -561,14 +548,101 @@ function renderRacePicker() {
   });
 }
 
+
+function rewardLabel(reward) {
+  const parts = [];
+  if (reward.naquadah) parts.push(fmt(reward.naquadah) + ' Naq');
+  if (reward.trinium) parts.push(fmt(reward.trinium) + ' Tri');
+  if (reward.fragments) parts.push(reward.fragments + ' fragmentů');
+  return parts.join(', ');
+}
+function renderTasksHome(parent) {
+  const c = card(parent, 'Úkoly a milníky');
+  state.tasks.daily.concat([state.tasks.weekly]).forEach(task => {
+    const line = add(c, node('div', 'task-line'));
+    const body = add(line, node('div', 'task-body'));
+    add(body, node('strong', '', task.name));
+    add(body, node('span', 'muted', task.progress + ' / ' + task.target + ' · odměna ' + rewardLabel(task.reward)));
+    const bar = add(body, node('div', 'progress'));
+    add(bar, node('i', '')).style.width = Math.round(task.progress / task.target * 100) + '%';
+    const btn = button(task.claimed ? 'Vyzvednuto' : 'Vyzvednout', () => {
+      const r = GameCore.claimTask(state, task.id); runAction(r, r.ok ? r.text : '');
+    }, 'task-claim');
+    btn.disabled = task.claimed || task.progress < task.target;
+    add(line, btn);
+  });
+  GameCore.milestoneStatus(state).filter(m => !m.claimed).slice(0, 4).forEach(m => {
+    const line = add(c, node('div', 'task-line'));
+    const body = add(line, node('div', 'task-body'));
+    add(body, node('strong', '', 'Milník: ' + m.name));
+    add(body, node('span', 'muted', fmt(m.value) + ' / ' + m.target + ' · odměna ' + rewardLabel(m.reward)));
+    const btn = button('Vyzvednout', () => {
+      const r = GameCore.claimMilestone(state, m.id); runAction(r, r.ok ? r.text : '');
+    }, 'task-claim');
+    btn.disabled = !m.done;
+    add(line, btn);
+  });
+}
+function renderEventHome(parent) {
+  const pending = GameCore.pendingEvent(state);
+  if (!pending) return;
+  const c = card(parent, 'Událost: ' + pending.title);
+  add(c, node('p', '', pending.text));
+  liveText(c, 'muted', () => 'Rozhodni do ' + fmtTime(state.event.pending ? state.event.pending.expiresSec : 0) + ', jinak událost vyprší.');
+  pending.options.forEach(opt => {
+    add(c, button(opt.label + ' – ' + opt.desc, () => {
+      const r = GameCore.chooseEvent(state, opt.id); runAction(r, r.ok ? r.text : '');
+    }, 'primary'));
+  });
+}
+function renderVictoryHome(parent) {
+  if (!state.victory || !state.victory.achieved || state.victory.dismissed) return;
+  const c = card(parent, '🏆 Vítězství impéria');
+  add(c, node('p', '', 'Držíš aspoň polovinu planet a vedeš žebříček ras. Hra může pokračovat dál, nebo spusť New Game+ v Nastavení níže.'));
+  add(c, button('Pokračovat ve hře', () => {
+    GameCore.dismissVictory(state); saveGame(); renderAll(); notify('Hra pokračuje.');
+  }, 'primary'));
+}
+function renderSettingsHome(parent) {
+  const c = card(parent, 'Nastavení');
+  row(c, 'Obtížnost', GameCore.DIFFICULTIES[state.difficulty].name);
+  add(c, node('p', 'muted', 'Obtížnost pro další hru / New Game+:'));
+  chips(c, Object.keys(GameCore.DIFFICULTIES).map(k => ({
+    label: GameCore.DIFFICULTIES[k].name, value: k
+  })), state.nextDifficulty || state.difficulty, value => {
+    const r = GameCore.setDifficulty(state, value, true); runAction(r, r.ok ? r.text : '');
+  });
+  const toggles = add(c, node('div', 'btn-row'));
+  add(toggles, button('Zvuk: ' + (state.settings.sound ? 'zapnutý' : 'vypnutý'), () => {
+    GameCore.setSetting(state, 'sound', !state.settings.sound); saveGame(); renderAll();
+  }));
+  add(toggles, button('Vibrace: ' + (state.settings.vibration ? 'zapnuté' : 'vypnuté'), () => {
+    GameCore.setSetting(state, 'vibration', !state.settings.vibration); saveGame(); renderAll();
+  }));
+  add(c, node('p', 'muted', 'PWA: v prohlížeči zvol „Přidat na plochu / Nainstalovat aplikaci“. Po prvním načtení hra funguje i offline.'));
+  if (state.victory.achieved || GameCore.campaignStatus(state).destiny.won) {
+    add(c, button('New Game+ (úspěchy zůstanou)', () => {
+      if (!window.confirm('Spustit New Game+? Současná pozice se nahradí novou hrou, úspěchy a nastavení zůstanou.')) return;
+      const r = GameCore.newGamePlus(state, null, Date.now());
+      if (!r.ok) { notify(r.reason); return; }
+      state = r.state; saveGame(); renderAll(); notify(r.text); feedback(true);
+    }, 'primary'));
+  }
+}
 function renderHome() {
   const c = $('home-content');
   c.replaceChildren();
   const race = GameCore.raceById(state.raceId);
   const prod = GameCore.productionPerMinute(state);
-  const homePlanet = GameCore.playerPlanets(state)[0];
-  add(c, gateVisual(homePlanet, race, prod));
+  renderVictoryHome(c);
+  renderEventHome(c);
   const main = card(c, 'Stav impéria');
+  const rankingTop = GameCore.raceRanking(state, 'score');
+  row(main, 'Hegemonie', GameCore.hegemonyPercent(state) + ' % planet');
+  row(main, 'Pořadí v žebříčku', rankingTop.playerRank + ' z ' + rankingTop.total +
+    (rankingTop.leader ? ' · vede ' + rankingTop.leader.name : ''));
+  row(main, 'Obtížnost', GameCore.DIFFICULTIES[state.difficulty].name +
+    (state.ngPlus ? ' · New Game+ ' + state.ngPlus : ''));
   row(main, 'Rasa', race ? race.name : '—');
   row(main, 'Tvé planety', GameCore.playerPlanets(state).length + ' z ' + state.planets.length);
   row(main, 'Produkce Naquadahu', '+' + fmt1(prod.naquadah) + ' / min');
@@ -597,6 +671,7 @@ function renderHome() {
     });
     add(main, button('Poslat posilu / mise', () => { ui.armyTab = 'missions'; switchTab('army'); }, 'primary'));
   }
+  renderTasksHome(c);
   if (state.pendingSecession) {
     const planet = state.planets.find(pl => pl.id === state.pendingSecession.planetId);
     const warn = card(c, '⚠ Hrozí odtržení kolonie');
@@ -674,6 +749,22 @@ function renderHome() {
       ', kořist: ' + a.lootHint + ') – zmizí za ' + fmtTime(a.expiresInSec) + '. ' + a.desc);
   });
   add(anomalies, button('Vyslat expedici', () => { ui.armyTab = 'missions'; switchTab('army'); }, 'primary'));
+  const queues = card(c, 'Fronty a další krok');
+  const buildQueues = GameCore.allBuildQueues(state);
+  if (!buildQueues.length && !state.researchQueue.length && !state.unitQueue.length)
+    add(queues, node('p', 'muted', 'Žádná fronta neběží. Další krok: postav budovu, spusť výzkum nebo vyšli expedici.'));
+  buildQueues.slice(0, 5).forEach(q => {
+    liveText(queues, '', () => 'Stavba: ' + q.planetName + ' – ' + q.buildingName + ', zbývá ' + fmtTime(q.remainingSec));
+  });
+  if (state.researchQueue.length) {
+    const active = state.researchQueue[0];
+    liveText(queues, '', () => 'Výzkum: ' + (GameCore.TECH_BY_ID[active.techId] || {}).name + ', zbývá ' + fmtTime(active.remainingSec));
+  }
+  if (state.unitQueue.length) {
+    const active = state.unitQueue[0];
+    liveText(queues, '', () => 'Výroba: ' + active.amount + '× ' + GameCore.unitName(state, active.unit) + ', zbývá ' + fmtTime(active.remainingSec));
+  }
+  renderSettingsHome(c);
   const logs = card(c, 'Bojová hlášení');
   if (!state.battleLogs.length) add(logs, node('p', 'muted', 'Zatím žádná bojová hlášení.'));
   state.battleLogs.slice(0, 10).forEach(log => {
@@ -777,8 +868,7 @@ function renderCampaign() {
     if (req.missing.length) add(at, node('p', 'locked-text', 'Chybí: ' + req.missing.join(', ') + '.'));
     const b = add(at, button('Vyslat expedici na Atlantis', () => {
       const r = GameCore.launchAtlantisExpedition(state);
-      if (runAction(r, 'Expedice na Atlantis vyrazila. Přílet za ' + fmtTime(r.travelSec || 0) + '.'))
-        showGateAnimation('Expedice Atlantis');
+      runAction(r, 'Expedice na Atlantis vyrazila. Přílet za ' + fmtTime(r.travelSec || 0) + '.');
     }, 'primary'));
     b.disabled = !!req.missing.length;
   } else if (camp.atlantis.expedition) {
@@ -929,7 +1019,7 @@ function renderCampaign() {
       }, 'primary'));
       add(de, button('Vytočit devátý chevron', () => {
         const r = GameCore.dialNinthChevron(state);
-        if (runAction(r, r.ok ? r.text : '')) showGateAnimation('Devátý chevron – Destiny');
+        runAction(r, r.ok ? r.text : '');
       }, 'primary'));
     }
   } else {
@@ -1036,7 +1126,6 @@ function renderColonizePanel(parent, planet, cost) {
     const result = GameCore.colonizePlanet(state, planet.id, ui.colonizeSourceId, ui.settlers);
     if (runAction(result, 'Kolonizační loď letí na ' + planet.name + ', přílet za ' + fmtTime(result.travelSec || 0) + '.')) {
       ui.colonizePlanetId = null;
-      showGateAnimation('Kolonizace: ' + planet.name);
     }
   }, 'primary'));
   add(btns, button('Zrušit', () => { ui.colonizePlanetId = null; renderPlanets(); }));
@@ -1063,7 +1152,6 @@ function renderAttackPanel(parent, planet) {
     saveGame(); renderAll();
     notify('Flotila letí na ' + planet.name + ' (' + result.strategy + '), přílet za ' +
       fmtTime(result.travelSec) + '.' + (result.brokePact ? ' Porušil jsi pakt!' : ''));
-    showGateAnimation('Útok: ' + planet.name);
   }, 'primary'));
 }
 
@@ -1759,6 +1847,32 @@ function renderHeroes() {
   state.heroes.forEach(hero => {
     const cardEl = card(c, '');
     add(cardEl, heroLine(hero));
+    const ability = GameCore.HERO_ABILITIES[hero.role];
+    if (hero.injuredSec > 0)
+      liveText(cardEl, 'locked-text', () => 'Zraněný – odpočinek ještě ' + fmtTime(hero.injuredSec) + ', bonusy neplatí.');
+    add(cardEl, node('p', 'muted', 'Schopnost: ' + ability.name + ' – ' + ability.desc));
+    const abilityBtn = button(hero.abilityCooldownSec > 0
+      ? 'Schopnost za ' + fmtTime(hero.abilityCooldownSec) : 'Použít: ' + ability.name, () => {
+      const r = GameCore.useHeroAbility(state, hero.id); runAction(r, r.ok ? r.text : '');
+    }, 'primary');
+    abilityBtn.disabled = hero.injuredSec > 0 || hero.abilityCooldownSec > 0;
+    add(cardEl, abilityBtn);
+    const equipped = Object.keys(hero.equipment || {});
+    add(cardEl, node('p', 'muted', equipped.length
+      ? 'Vybavení: ' + equipped.map(slot => GameCore.EQUIPMENT[hero.equipment[slot]].name +
+          ' (' + GameCore.EQUIPMENT[hero.equipment[slot]].desc + ')').join(' · ')
+      : 'Vybavení: žádné. Získáš ho z expedic a schopnosti Průzkumníka.'));
+    const equipBtns = add(cardEl, node('div', 'btn-row'));
+    Object.keys(state.equipmentInventory || {}).forEach(itemKey => {
+      add(equipBtns, button('Nasadit ' + GameCore.EQUIPMENT[itemKey].name + ' ×' + state.equipmentInventory[itemKey], () => {
+        const r = GameCore.equipHero(state, hero.id, itemKey); runAction(r, r.ok ? r.text : '');
+      }));
+    });
+    equipped.forEach(slot => {
+      add(equipBtns, button('Sundat ' + GameCore.EQUIPMENT[hero.equipment[slot]].name, () => {
+        const r = GameCore.unequipHero(state, hero.id, slot); runAction(r, r.ok ? r.text : '');
+      }));
+    });
     add(cardEl, node('p', 'muted', 'Přiřadit na:'));
     const options = [{ label: 'Impérium', value: 'empire:' }]
       .concat(GameCore.playerPlanets(state).map(p => ({ label: p.name, value: 'planet:' + p.id })))
@@ -1795,11 +1909,13 @@ function renderAi() {
     { label: 'Diplomacie', value: 'diplomacy' },
     { label: 'Obchod', value: 'trade' },
     { label: 'Žebříček', value: 'ranking' },
-    { label: 'Zprávy', value: 'messages' }
+    { label: 'Zprávy', value: 'messages' },
+    { label: 'Statistiky', value: 'stats' }
   ], ui.aiTab, tab => { ui.aiTab = tab; renderAi(); });
   if (ui.aiTab === 'trade') renderTrade(c);
   else if (ui.aiTab === 'ranking') renderRanking(c);
   else if (ui.aiTab === 'messages') renderMessages(c);
+  else if (ui.aiTab === 'stats') renderStats(c);
   else renderDiplomacy(c);
 }
 
@@ -1825,6 +1941,43 @@ function renderRanking(c) {
   });
 }
 
+
+function renderStats(c) {
+  const stats = GameCore.statistics(state);
+  const head = card(c, 'Statistiky impéria');
+  row(head, 'Hegemonie', stats.hegemony + ' % (' + stats.planets + ' planet)');
+  row(head, 'Pořadí v žebříčku', stats.rank + ' z ' + stats.races);
+  row(head, 'Bitvy', stats.battlesWon + ' výher / ' + stats.battlesLost + ' proher');
+  row(head, 'Ztráty jednotek', fmt(stats.losses));
+  row(head, 'Kolonizace / dobytí', stats.colonized + ' / ' + stats.conquered);
+  row(head, 'Expedice', stats.expeditions);
+  row(head, 'Výzkum dokončen', stats.research + ' (celkem ' + stats.researchTotal + ' úrovní)');
+  row(head, 'Stavby dokončeny', stats.builds);
+  row(head, 'Obchody', stats.trades);
+  row(head, 'Úkoly vyzvednuty', stats.tasksClaimed);
+  row(head, 'Události vyřešeny', stats.eventsResolved);
+  row(head, 'Čas hry', fmtTime(stats.ageSec));
+  row(head, 'Vítězství', state.victory.achieved ? 'dosaženo – hegemonie 50 % a 1. místo' : 'hegemonie 50 % a 1. místo v žebříčku');
+  const ach = card(c, 'Úspěchy (' + stats.achievements + ' / ' + GameCore.ACHIEVEMENTS.length + ')');
+  GameCore.achievementStatus(state).forEach(a => {
+    const line = add(ach, node('div', 'task-line'));
+    const body = add(line, node('div', 'task-body'));
+    add(body, node('strong', '', (a.claimed ? '✓ ' : '') + a.name));
+    add(body, node('span', 'muted', a.desc + ' ' + fmt(Math.min(a.value, a.target)) + ' / ' + a.target +
+      ' · odměna ' + rewardLabel(a.reward)));
+    const btn = button(a.claimed ? 'Vyzvednuto' : 'Vyzvednout', () => {
+      const r = GameCore.claimAchievement(state, a.id); runAction(r, r.ok ? r.text : '');
+    }, 'task-claim');
+    btn.disabled = a.claimed || !a.done;
+    add(line, btn);
+  });
+  if (state.event.history.length) {
+    const hist = card(c, 'Historie událostí');
+    state.event.history.slice(0, 10).forEach(h => {
+      add(hist, node('p', '', h.title + ': ' + h.text));
+    });
+  }
+}
 function renderMessages(c) {
   const messages = card(c, 'Zprávy a nabídky');
   if (!state.messages.length) add(messages, node('p', 'muted', 'Zatím žádné zprávy. AI rasy se ozvou samy.'));
@@ -2017,3 +2170,8 @@ function renderDiplomacy(c) {
 }
 
 window.addEventListener('DOMContentLoaded', loadGame);
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').catch(() => { /* offline je bonus */ });
+  });
+}

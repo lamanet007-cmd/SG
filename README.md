@@ -1,7 +1,7 @@
 # Stellar Command – Velení SGC
 
 Česká browserová strategická hra ve světě Hvězdné brány, inspirovaná SGWG
-(Stargate Webgame) a přizpůsobená na mobil. Aktuální verze **29.1**.
+(Stargate Webgame) a přizpůsobená na mobil. Aktuální verze **30**.
 
 ## Spuštění
 - Node.js 18 nebo novější
@@ -211,3 +211,25 @@ Health check: `/healthz`.
   Kampaň) je zpět v jedné řadě i na mobilu, s kompaktními ikonami
   a popisky; pás je nižší a zabírá méně místa.
 - Bez nových mechanik; save klíč v27 zůstává, postup se zachová.
+
+## Verze 30 – úkoly, události, hrdinové, statistiky, PWA
+- **Úkoly a odměny:** 3 denní úkoly, týdenní úkol a milníky impéria na Domů;
+  průběh z reálných akcí, odměna jen jednou, reset podle dne/týdne.
+- **Události s volbami:** Replikátoři, Tok'ra agent, nepokoje, sluneční
+  bouře, antický objev a uprchlíci; 2–3 volby s důsledky, expirace
+  a historie v AI → Statistiky.
+- **Hrdinové do hloubky:** aktivní schopnost podle role s cooldownem,
+  vybavení z expedic ve slotech zařízení/zbroj/nářadí, zranění po prohrané
+  bitvě/expedici a odpočinek.
+- **Statistiky, úspěchy a vítězství:** AI → Statistiky (hegemonie, bitvy,
+  ztráty, kolonizace, výzkum, obchod, expedice, čas hry), úspěchy
+  s odměnami a vítězství při hegemonii 50 % a 1. místě v žebříčku.
+- **PWA a offline:** manifest, ikony a service worker; po prvním načtení
+  hra funguje offline a jde přidat na plochu.
+- **Zvuk a vibrace** vypínatelné v Domů → Nastavení (syntetizované zvuky,
+  žádný externí soubor), **obtížnost** lehká/normální/těžká pro novou hru
+  a **New Game+** po vítězství se zachovanými úspěchy a startovním bonusem.
+- **Domů bez hvězdné brány:** velká brána a její animace odstraněny,
+  Domů ukazuje hegemonii, pořadí, produkci, úkoly, událost, varování,
+  fronty a další krok hned nahoře.
+- **Save:** nový klíč v30, migrace z v29.1 i starších zachová postup.

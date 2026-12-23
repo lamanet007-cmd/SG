@@ -233,7 +233,7 @@ test('migrace v19 → v25 zachová postup a nabídne výběr rasy', () => {
     techFragments: 9, battleLogs: [], anomalies: [{ id: 2 }]
   };
   const s = Core.normalizeState(config, old, T0);
-  assert.equal(s.version, 'v29.1');
+  assert.equal(s.version, 'v30');
   assert.equal(s.needsRaceChoice, true);
   assert.equal(s.resources.naquadah, 3000);
   assert.equal(s.research.weapons.level, 2);
@@ -433,7 +433,7 @@ test('v25 migrace v20 → v25 zachová postup, přidá hrdiny/vztahy/trh', () =>
   delete v20.heroes; delete v20.market;
   v20.aiFactions.forEach(f => { f.relation = 75; delete f.status; });
   const s = Core.normalizeState(config, JSON.parse(JSON.stringify(v20)), T0);
-  assert.equal(s.version, 'v29.1');
+  assert.equal(s.version, 'v30');
   assert.equal(s.raceId, 'earth');
   assert.equal(s.planets.find(p => p.id === 'abydos').status, 'owned');
   assert.equal(s.heroes.length, 2);
@@ -598,7 +598,7 @@ test('v23 migrace starého výzkumu do stromu bez ztráty bonusů', () => {
   };
   delete saved.researchQueue;
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v29.1');
+  assert.equal(loaded.version, 'v30');
   assert.equal(loaded.research.weapons.level, 3);
   assert.equal(loaded.research.shields.level, 2);
   assert.equal(loaded.research.hyperdrive.level, 2);
@@ -771,7 +771,7 @@ test('v25 migrace v23 → v25 bez ztráty jednotek, poškozené mise se normaliz
   delete saved.missions; delete saved.missionHistory; delete saved.aiMissions;
   saved.anomalies = [{ id:2, name:'Stará', rewardType:'naquadah', rewardValue:500 }];
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v29.1');
+  assert.equal(loaded.version, 'v30');
   assert.equal(loaded.fleets[0].units.ship, 4);
   assert.equal(loaded.reserveUnits.infantry, 12);
   assert.deepEqual(loaded.missions, []);
@@ -982,7 +982,7 @@ test('v25 migrace v24 → v25: postup, letící mise bez prodloužení, poškoze
   saved.version = 'v24';
   delete saved.doctrine; delete saved.scientists; delete saved.projects; delete saved.reverseDiscounts;
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v29.1');
+  assert.equal(loaded.version, 'v30');
   assert.equal(loaded.fleets[0].units.ship, 4);
   assert.equal(loaded.techFragments, 12);
   assert.equal(loaded.research.weapons.level, 2);
@@ -1239,7 +1239,7 @@ test('v26 migrace v25 → v26 bez ztráty postupu, poškozená kampaň se normal
   saved.version = 'v25';
   delete saved.campaign;
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v29.1');
+  assert.equal(loaded.version, 'v30');
   assert.equal(loaded.fleets[0].units.ship, 3);
   assert.equal(loaded.techFragments, 9);
   assert.equal(loaded.campaign.atlantis.unlocked, false);
@@ -1490,7 +1490,7 @@ test('v27 migrace v26: přes-limit planety a zásoby nad stropem zůstanou, poš
   home.spec = 'nesmysl'; home.specCooldownSec = -5;
   delete saved.rankingSnapshot;
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v29.1');
+  assert.equal(loaded.version, 'v30');
   assert.equal(loaded.resources.naquadah, 99999);
   const loadedHome = loaded.planets.find(p => p.id === 'home');
   assert.equal(loadedHome.buildings.mineNaquadah, 25); // grandfathering, nic se nebourá
@@ -1639,7 +1639,7 @@ test('v28 design audit: save v27 se načte bez ztráty postupu, verze v29.1', ()
   const saved = JSON.parse(JSON.stringify(s));
   saved.version = 'v27';
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v29.1');
+  assert.equal(loaded.version, 'v30');
   assert.equal(loaded.raceId, 'earth');
   assert.equal(loaded.resources.naquadah, 4321);
   assert.equal(loaded.planets.length, s.planets.length);
@@ -1653,7 +1653,7 @@ test('v29 Stavby A+B: save v28 se načte bez ztráty postupu, verze v29.1, save 
   const saved = JSON.parse(JSON.stringify(s));
   saved.version = 'v28';
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v29.1');
+  assert.equal(loaded.version, 'v30');
   assert.equal(loaded.resources.naquadah, 4321);
   assert.equal(loaded.planets.find(p => p.id === 'home').buildings.mineNaquadah, 3);
   const fs = require('node:fs');
@@ -1669,7 +1669,7 @@ test('v29.1 navigace v jedné řadě: save v29 se načte bez ztráty postupu, ve
   const saved = JSON.parse(JSON.stringify(s));
   saved.version = 'v29';
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v29.1');
+  assert.equal(loaded.version, 'v30');
   assert.equal(loaded.raceId, 'ancient');
   assert.equal(loaded.resources.naquadah, 4027);
   const fs = require('node:fs');
@@ -1678,4 +1678,128 @@ test('v29.1 navigace v jedné řadě: save v29 se načte bez ztráty postupu, ve
   assert.doesNotMatch(css, /grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/);
   const ui = fs.readFileSync(__dirname + '/../public/game.js', 'utf8');
   assert.match(ui, /stellar_save_v27/);
+});
+
+test('v30 úkoly: průběh z akcí, odměna jen jednou, denní reset', () => {
+  const s = fresh('earth');
+  assert.equal(s.tasks.daily.length, 3);
+  const task = s.tasks.daily[0];
+  Core.recordAction(s, task.action, task.target);
+  assert.equal(s.tasks.daily.find(t => t.id === task.id).progress, task.target);
+  const before = s.resources.naquadah;
+  assert.equal(Core.claimTask(s, task.id).ok, true);
+  assert.ok(s.resources.naquadah > before || task.reward.naquadah === 0);
+  assert.equal(Core.claimTask(s, task.id).ok, false);
+  const nextDay = Core.normalizeState(config, JSON.parse(JSON.stringify(s)), T0 + 86400000);
+  assert.notEqual(nextDay.tasks.day, s.tasks.day);
+  assert.ok(nextDay.tasks.daily.every(t => t.progress === 0 && !t.claimed));
+});
+
+test('v30 milníky a úspěchy: odměna jen jednou', () => {
+  const s = fresh('earth');
+  s.planets.filter(p => p.status === 'neutral').slice(0, 2)
+    .forEach(p => { p.status = 'owned'; p.ownerRaceId = 'earth'; });
+  const m = Core.milestoneStatus(s).find(x => x.id === 'planets3');
+  assert.equal(m.done, true);
+  assert.equal(Core.claimMilestone(s, 'planets3').ok, true);
+  assert.equal(Core.claimMilestone(s, 'planets3').ok, false);
+  Core.recordAction(s, 'colonize', 1);
+  assert.equal(Core.claimAchievement(s, 'firstColony').ok, true);
+  assert.equal(Core.claimAchievement(s, 'firstColony').ok, false);
+});
+
+test('v30 události: spawn, volba s důsledkem, historie, expirace', () => {
+  const s = fresh('earth'); s.ageSec = 2000; s.event.cooldownSec = 0;
+  Core.processV30(s, 60, () => 0, []);
+  assert.ok(Core.pendingEvent(s));
+  const before = s.stats.eventsResolved;
+  const pending = Core.pendingEvent(s);
+  const r = Core.chooseEvent(s, pending.options[pending.options.length - 1].id, () => 0.5);
+  assert.equal(r.ok, true);
+  assert.equal(s.stats.eventsResolved, before + 1);
+  assert.equal(s.event.history.length, 1);
+  assert.equal(Core.pendingEvent(s), null);
+  Core.spawnEvent(s, () => 0, []);
+  s.event.pending.expiresSec = 10;
+  Core.processV30(s, 20, () => 0, []);
+  assert.equal(Core.pendingEvent(s), null);
+});
+
+test('v30 hrdinové: schopnost, cooldown, vybavení a zranění', () => {
+  const s = fresh('earth');
+  const engineer = s.heroes.find(h => h.role === 'engineer');
+  s.planets[0].buildQueue.push({ building:'mineNaquadah', remainingSec:1200, totalSec:1200 });
+  assert.equal(Core.useHeroAbility(s, engineer.id, () => 0).ok, true);
+  assert.ok(s.planets[0].buildQueue[0].remainingSec <= 600);
+  assert.equal(Core.useHeroAbility(s, engineer.id, () => 0).ok, false);
+  s.equipmentInventory.scanner = 1;
+  const before = Core.heroBonuses(s).research;
+  assert.equal(Core.equipHero(s, engineer.id, 'scanner').ok, true);
+  assert.ok(Core.heroBonuses(s).research > before);
+  assert.equal(Core.unequipHero(s, engineer.id, 'device').ok, true);
+  assert.equal(s.equipmentInventory.scanner, 1);
+  Core.injureHero(s, engineer, 600, []);
+  assert.equal(Core.heroBonuses(s).research, 0);
+  Core.processV30(s, 601, () => 0, []);
+  assert.equal(engineer.injuredSec, 0);
+});
+
+test('v30 statistiky, vítězství a New Game+', () => {
+  const s = fresh('earth');
+  Core.recordAction(s, 'battleWin', 2); Core.recordAction(s, 'trade', 3);
+  const stats = Core.statistics(s);
+  assert.equal(stats.battlesWon, 2); assert.equal(stats.trades, 3);
+  assert.equal(Core.newGamePlus(s, config, T0).ok, false);
+  s.planets.slice(0, 12).forEach(p => { p.status = p.id === 'home' ? 'home' : 'owned'; p.ownerRaceId = 'earth'; });
+  s.aiFactions.forEach(f => { f.power = 10; });
+  assert.equal(Core.checkVictory(s, []), true);
+  assert.equal(Core.checkVictory(s, []), false);
+  s.achievementsClaimed.firstColony = true;
+  const ng = Core.newGamePlus(s, config, T0);
+  assert.equal(ng.ok, true);
+  assert.equal(ng.state.ngPlus, 1);
+  assert.equal(ng.state.achievementsClaimed.firstColony, true);
+  assert.ok(ng.state.resources.naquadah > 1200);
+  assert.equal(ng.state.needsRaceChoice, true);
+});
+
+test('v30 obtížnost a nastavení', () => {
+  const s = fresh('earth');
+  assert.equal(Core.setDifficulty(s, 'hard', true).ok, true);
+  assert.equal(s.difficulty, 'normal'); assert.equal(s.nextDifficulty, 'hard');
+  assert.equal(Core.setSetting(s, 'sound', false).ok, true);
+  assert.equal(s.settings.sound, false);
+  const freshState = Core.createInitialState(config, T0);
+  assert.equal(Core.setDifficulty(freshState, 'easy').ok, true);
+  assert.equal(freshState.difficulty, 'easy');
+});
+
+test('v30 migrace v29.1 a poškozený save bez ztráty postupu', () => {
+  const s = fresh('ancient');
+  s.resources.naquadah = 4027; s.techFragments = 7;
+  const saved = JSON.parse(JSON.stringify(s));
+  saved.version = 'v29.1';
+  delete saved.tasks; delete saved.stats; delete saved.event; delete saved.settings;
+  saved.heroes[0].equipment = { device:'neexistuje' };
+  const loaded = Core.normalizeState(config, saved, T0);
+  assert.equal(loaded.version, 'v30');
+  assert.equal(loaded.raceId, 'ancient');
+  assert.equal(loaded.resources.naquadah, 4027);
+  assert.equal(loaded.techFragments, 7);
+  assert.equal(loaded.tasks.daily.length, 3);
+  assert.deepEqual(loaded.heroes[0].equipment, {});
+  const damaged = Core.normalizeState(config,
+    { version:'v30', raceId:'earth', tasks:'x', stats:{ builds:'x' }, event:{ pending:{ id:'x', expiresSec:5 } } }, T0);
+  assert.equal(damaged.tasks.daily.length, 3);
+  assert.equal(damaged.event.pending, null);
+});
+
+test('v30 offline doběhnutí bez duplicit událostí a úkolů', () => {
+  const s = fresh('earth'); s.ageSec = 2000; s.event.cooldownSec = 10;
+  const events = Core.tick(s, T0 + 3600000, () => 0);
+  assert.ok(Core.pendingEvent(s));
+  const seq = s.event.seq;
+  Core.tick(s, T0 + 3600000, () => 0);
+  assert.equal(s.event.seq, seq);
+  assert.ok(Array.isArray(events));
 });

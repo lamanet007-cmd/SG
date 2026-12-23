@@ -1,5 +1,5 @@
 'use strict';
-/* Stellar Command v29.1 – čisté herní jádro (prohlížeč i Node testy).
+/* Stellar Command v30 – čisté herní jádro (prohlížeč i Node testy).
    AI běží offline v prohlížeči, žádný server ani placené API. */
 (function (root, factory) {
   const api = factory();
@@ -7,7 +7,7 @@
   if (root) root.GameCore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
 
-  const VERSION = 'v29.1';
+  const VERSION = 'v30';
   const UNIT_KEYS = ['infantry', 'universal', 'ship', 'capital'];
   const BUILDING_KEYS = ['mineNaquadah', 'mineTrinium', 'powerPlant', 'housing', 'barracks', 'shipyard', 'researchLab', 'stargate', 'zpmReactor', 'warehouse', 'shieldGenerator', 'ancientArchive', 'defensePlatform'];
   const LEGACY_RESEARCH_KEYS = ['weapons', 'shields', 'hyperdrive', 'urbanization', 'mining'];
@@ -346,7 +346,8 @@
       projects:defaultProjects(), reverseDiscounts:{},
       market:{ priceTrinium:142, history:[{ naquadah:70, trinium:142 }] },
       anomalies:[],
-      ageSec:0, aiTimerSec:0, lastTickAt:now, createdAt:now, messageSeq:1
+      ageSec:0, aiTimerSec:0, lastTickAt:now, createdAt:now, messageSeq:1,
+      ...defaultV30(now)
     };
     ensureAnomalies(state);
     registerNewRaces(state);
@@ -372,7 +373,7 @@
     if (!state.raceId || (state.heroes && state.heroes.length)) return;
     state.heroes = ['engineer','commander'].map((role, i) => {
       const def = heroDef(state.raceId, role);
-      return { ...def, level:1, xp:0,
+      return { ...def, level:1, xp:0, abilityCooldownSec:0, injuredSec:0, equipment:{},
         assignment:{ type: i === 0 ? 'planet' : 'empire', targetId: i === 0 ? 'home' : null } };
     });
   }
@@ -414,6 +415,7 @@
     const out = { production:0, buildSpeed:0, recruitSpeed:0, research:0, trade:0,
                   diplomacy:0, attack:0, defense:0, morale:0, colonize:0 };
     (state.heroes || []).forEach(h => {
+      if (num(h.injuredSec) > 0) return;
       const a = h.assignment || { type:'none' };
       if (a.type === 'none') return;
       const applies =
@@ -424,7 +426,16 @@
       const def = HERO_ROLES[h.role]; if (!def) return;
       const scale = 1 + (clamp(h.level,1,10) - 1) * 0.25;
       Object.keys(out).forEach(k => { if (def[k]) out[k] += def[k] * scale; });
+      Object.values(h.equipment || {}).forEach(itemKey => {
+        const item = EQUIPMENT[itemKey];
+        if (item) Object.keys(out).forEach(k => { if (item.bonuses[k]) out[k] += item.bonuses[k]; });
+      });
     });
+    if (state.buffs) {
+      if (num(state.buffs.attackSec) > 0) out.attack += 0.15;
+      if (num(state.buffs.tradeSec) > 0) out.trade += 0.15;
+      if (num(state.buffs.productionSec) > 0) out.production += 0.15;
+    }
     return out;
   }
   function activeHeroes(state) {
@@ -453,6 +464,7 @@
   function assignHero(state, heroId, type, targetId) {
     const hero = (state.heroes || []).find(h => h.id === heroId);
     if (!hero) return { ok:false, reason:'Hrdina nebyl nalezen.' };
+    if (num(hero.injuredSec) > 0 && type !== 'none') return { ok:false, reason:hero.name + ' je zraněný a odpočívá.' };
     if (!['none','empire','planet','fleet'].includes(type)) return { ok:false, reason:'Neplatné přiřazení.' };
     if (type === 'planet' && !playerPlanets(state).some(p => p.id === targetId))
       return { ok:false, reason:'Hrdinu lze přiřadit jen na tvou planetu.' };
@@ -1782,6 +1794,14 @@
     } else {
       state.morale = clamp(state.morale - 4, 10, 100);
     }
+    recordAction(state, won ? 'battleWin' : 'battleLoss', 1);
+    if (won) recordAction(state, 'conquer', 1);
+    if (won && formerOwnerId === 'wraith') recordAction(state, 'wraithWin', 1);
+    state.stats.losses += unitsCount(losses);
+    if (!won && rng() < 0.4) {
+      const commander = (state.heroes || []).find(h => h.role === 'commander' && h.assignment.type === 'fleet' && Number(h.assignment.targetId) === Number(mission.fleetId));
+      injureHero(state, commander, 1800, events);
+    }
     state.battleLogs.unshift({ time:new Date().toISOString(), target:planet.name, won, fleetPower:attack, enemyPower:enemy, losses, strategy:strategy.name });
     state.battleLogs = state.battleLogs.slice(0, 30);
     gainHeroXp(state, ['commander'], won ? 30 : 12, { fleetId:mission.fleetId });
@@ -1879,6 +1899,14 @@
         text += ' A hlavně: funkční ZPM pro Atlantis (celkem ' + campExp.atlantis.zpm + ')!';
       }
     }
+    recordAction(state, 'expedition', 1);
+    state.stats.losses += unitsCount(losses);
+    if (won && loot && rng() < 0.35) {
+      const itemKey = gainEquipment(state, rng);
+      loot.equipment = itemKey;
+      text += ' Nalezeno vybavení ' + EQUIPMENT[itemKey].name + ' (nasadíš v Hrdinech).';
+    }
+    if (!won && hero && rng() < 0.5) injureHero(state, hero, 1800, events);
     if (hero) {
       hero.xp += won ? 25 : 10;
       while (hero.level < 10 && hero.xp >= hero.level * 100) { hero.xp -= hero.level * 100; hero.level++; }
@@ -1908,6 +1936,7 @@
         const text = 'Průzkum planety ' + planet.name + ': obrana ' + planet.defensePower +
           (owner ? ', drží ji ' + owner.name : '') +
           (faction ? ', výzkum AI celkem ' + aiResearchTotal(faction) : '') + '. Sonda se vrací.';
+        recordAction(state, 'scout', 1);
         pushMissionHistory(state, { type:'scout', title:'Průzkum – ' + planet.name, text, planetId:planet.id });
         events.push(text);
       }
@@ -1919,7 +1948,7 @@
         planet.population = mission.settlers;
         planet.buildings = defaultBuildings(false); planet.buildQueue = []; planet.spec = null; planet.specCooldownSec = 0;
         planet.garrison = emptyUnits(); planet.scouted = true; planet.defensePower = 60;
-        gainHeroXp(state, ['explorer','governor'], 30);
+        gainHeroXp(state, ['explorer','governor'], 30); recordAction(state, 'colonize', 1);
         const text = 'Planeta ' + planet.name + ' byla kolonizována (' + mission.settlers + ' tis. osadníků).';
         pushMissionHistory(state, { type:'colonize', title:'Kolonizace – ' + planet.name, text, planetId:planet.id, won:true });
         pushMessage(state, null, 'Nová kolonie', text, 'event');
@@ -2153,7 +2182,7 @@
     const impact = clamp(amount / 100 * 0.012, 0.002, 0.08);
     const triDirection = (resource === 'trinium') === (side === 'buy') ? 1 : -1;
     state.market.priceTrinium = clamp(state.market.priceTrinium * (1 + triDirection * impact), 60, 320);
-    gainHeroXp(state, ['diplomat'], 10);
+    gainHeroXp(state, ['diplomat'], 10); recordAction(state, 'trade', 1);
     return { ok:true, quote, prices: marketPrices(state) };
   }
   function updateMarket(state, rng) {
@@ -2187,7 +2216,7 @@
     state.resources.naquadah -= costN; state.resources.trinium -= costT;
     state.reserveUnits[unitKey] += amount;
     faction.relation = clamp(faction.relation + 3, -100, 100);
-    gainHeroXp(state, ['diplomat'], 8);
+    gainHeroXp(state, ['diplomat'], 8); recordAction(state, 'trade', 1);
     return { ok:true, cost:{ naquadah:costN, trinium:costT } };
   }
 
@@ -2607,7 +2636,7 @@
       }
     } else if (roll < 0.55) {
       aiBuildStep(state, faction, rng);
-      const gain = Math.round(25 + aiRace.army * 35 + rng() * 30);
+      const gain = Math.round((25 + aiRace.army * 35 + rng() * 30) * difficultyDef(state).aiGrowth);
       faction.power += gain;
       ownPlanets.forEach(p => { p.defensePower += Math.round(gain * 0.15); });
       events.push(aiRace.name + ' posílili armádu.');
@@ -2651,7 +2680,7 @@
       /* Útok na hráče: jen po ochranné lhůtě, vždy s varováním předem. */
       const colonies = playerPlanets(state).filter(p => p.status === 'owned');
       const canAttack = state.ageSec > 1800 && colonies.length > 0 && !state.pendingAttacks.length;
-      if (canAttack && rng() < aiRace.aggression && (faction.status === 'war' || (faction.status === 'neutral' && faction.relation < -30))) {
+      if (canAttack && rng() < aiRace.aggression * difficultyDef(state).aggression && (faction.status === 'war' || (faction.status === 'neutral' && faction.relation < -30))) {
         if (faction.status === 'neutral') setDiplomacy(state, faction, 'war', -20);
         const planet = colonies[Math.floor(rng() * colonies.length)];
         const power = Math.round(faction.power * (0.55 + rng() * 0.3));
@@ -2707,6 +2736,7 @@
         const text = (aiRace ? aiRace.name : 'AI') + ' dobyli tvou planetu ' + planet.name + ' (útok ' + atk.power + ' vs. obrana ' + defense + ').';
         pushMessage(state, atk.raceId, 'Planeta ztracena', text, 'warning');
         pushMissionHistory(state, { type:'defense', title:'Planeta ztracena – ' + planet.name, text, planetId:planet.id, won:false });
+        recordAction(state, 'defenseLoss', 1);
         state.battleLogs.unshift({ time:new Date().toISOString(), target:planet.name, won:false, fleetPower:defense, enemyPower:atk.power, losses:{}, strategy:'Obrana' });
         events.push(text);
       } else {
@@ -2715,6 +2745,7 @@
         const text = 'Útok na planetu ' + planet.name + ' byl odražen (útok ' + atk.power + ' vs. obrana ' + defense + '). Kořist 100 Naquadahu.';
         pushMessage(state, atk.raceId, 'Útok odražen', text, 'event');
         pushMissionHistory(state, { type:'defense', title:'Útok odražen – ' + planet.name, text, planetId:planet.id, won:true });
+        recordAction(state, 'defenseWin', 1);
         state.battleLogs.unshift({ time:new Date().toISOString(), target:planet.name, won:true, fleetPower:defense, enemyPower:atk.power, losses:{}, strategy:'Obrana' });
         events.push(text);
       }
@@ -2731,6 +2762,7 @@
     if (elapsed <= 0) return events;
     const capped = Math.min(elapsed, OFFLINE_CAP_SEC);
     state.ageSec += capped;
+    ensureV30(state, now);
     state.doctrineCooldownSec = Math.max(0, num(state.doctrineCooldownSec) - capped);
     playerPlanets(state).forEach(pl => {
       pl.labSpecCooldownSec = Math.max(0, num(pl.labSpecCooldownSec) - capped);
@@ -2764,7 +2796,7 @@
         if (item.remainingSec <= 0) {
           p.buildQueue.shift();
           p.buildings[item.building] = (p.buildings[item.building] || 0) + 1;
-          gainHeroXp(state, ['engineer','governor'], 15, { planetId:p.id });
+          gainHeroXp(state, ['engineer','governor'], 15, { planetId:p.id }); recordAction(state, 'build', 1);
           events.push('Stavba dokončena: ' + BUILDINGS[item.building].name + ' na planetě ' + p.name + ' (úroveň ' + p.buildings[item.building] + ').');
         }
       }
@@ -2779,7 +2811,7 @@
       if (item.remainingSec <= 0) {
         state.unitQueue.shift();
         state.reserveUnits[item.unit] += item.amount;
-        gainHeroXp(state, ['governor','commander'], 12);
+        gainHeroXp(state, ['governor','commander'], 12); recordAction(state, 'units', item.amount);
         events.push('Výroba dokončena: ' + item.amount + '× ' + unitName(state, item.unit) + '.');
       }
     }
@@ -2796,7 +2828,7 @@
         if (!state.research[item.techId]) state.research[item.techId] = { level:0 };
         state.research[item.techId].level = Math.min(
           TECH_BY_ID[item.techId].maxLevel, state.research[item.techId].level + 1);
-        gainHeroXp(state, ['engineer'], 25);
+        gainHeroXp(state, ['engineer'], 25); recordAction(state, 'research', 1);
         gainKnowledge(state, 1, events);
         events.push('Výzkum dokončen: ' + TECH_BY_ID[item.techId].name +
           ' úroveň ' + state.research[item.techId].level + '.' +
@@ -2816,6 +2848,7 @@
     resolvePendingAttacks(state, capped, events);
     processCampaign(state, capped, rng, events);
     processNewRaces(state, capped, rng, events);
+    processV30(state, capped, typeof rng === 'function' ? rng : Math.random, events);
 
     /* AI tah každou minutu, offline strop 1 hodina. */
     state.aiTimerSec += Math.min(elapsed, AI_OFFLINE_CAP_SEC);
@@ -2835,7 +2868,7 @@
         if (!f.research) f.research = { military:0, economy:0, exploration:0 };
         if (!DOCTRINES[f.doctrine]) f.doctrine = doctrineForRace(def);
         const doctrineSpeed = f.doctrine === 'scientific' ? 1.25 : 1;
-        f.researchProgress = num(f.researchProgress) + def.research * doctrineSpeed;
+        f.researchProgress = num(f.researchProgress) + def.research * doctrineSpeed * difficultyDef(state).aiGrowth;
         if (f.researchProgress >= 30) {
           f.researchProgress -= 30;
           const doctrineBranch = DOCTRINES[f.doctrine] && DOCTRINES[f.doctrine].branch;
@@ -2985,7 +3018,7 @@
   function normalizeState(config, saved, nowMs) {
     const now = nowMs || Date.now();
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return createInitialState(config, now);
-    if (![VERSION, 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'].includes(saved.version)) return migrateOldSave(config, saved, now);
+    if (![VERSION, 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'].includes(saved.version)) return migrateOldSave(config, saved, now);
     const fromV20 = saved.version === 'v20';
     const state = createInitialState(config, now);
     state.raceId = raceById(saved.raceId) ? saved.raceId : null;
@@ -3178,6 +3211,9 @@
             const type = ['none','empire','planet','fleet'].includes(a.type) ? a.type : 'none';
             return { ...def, level:clamp(Math.floor(num(h.level,1)),1,10),
               xp:clamp(Math.floor(num(h.xp)),0,10000),
+              abilityCooldownSec:clamp(Math.round(num(h.abilityCooldownSec)),0,86400),
+              injuredSec:clamp(Math.round(num(h.injuredSec)),0,86400),
+              equipment: h.equipment && typeof h.equipment === 'object' ? h.equipment : {},
               assignment:{ type,
                 targetId: type === 'planet' && state.planets.some(pl => pl.id === a.targetId) ? a.targetId
                         : type === 'fleet' && state.fleets.some(fl => fl.id === Number(a.targetId)) ? Number(a.targetId) : null } };
@@ -3245,6 +3281,10 @@
     state.aiTimerSec = clamp(num(saved.aiTimerSec), 0, 59);
     state.lastTickAt = num(saved.lastTickAt, now) || now;
     state.createdAt = num(saved.createdAt, now) || now;
+    ['difficulty','nextDifficulty','settings','stats','tasks','milestonesClaimed',
+     'achievementsClaimed','equipmentInventory','event','buffs','victory','ngPlus']
+      .forEach(k => { if (saved[k] !== undefined) state[k] = saved[k]; });
+    ensureV30(state, now);
     return state;
   }
 
@@ -4176,6 +4216,530 @@
   }
 
 
+  /* ---------- v30: úkoly, události, hrdinové do hloubky, statistiky, obtížnost, NG+ ---------- */
+  const DIFFICULTIES = {
+    easy:{ name:'Lehká', aiGrowth:0.75, aggression:0.65, eventFreq:0.7, reward:0.9 },
+    normal:{ name:'Normální', aiGrowth:1, aggression:1, eventFreq:1, reward:1 },
+    hard:{ name:'Těžká', aiGrowth:1.35, aggression:1.3, eventFreq:1.35, reward:1.35 }
+  };
+  function difficultyOf(state) { return DIFFICULTIES[state && state.difficulty] ? state.difficulty : 'normal'; }
+  function difficultyDef(state) { return DIFFICULTIES[difficultyOf(state)]; }
+  function defaultStats() {
+    return { builds:0, research:0, units:0, battlesWon:0, battlesLost:0, losses:0,
+      colonized:0, conquered:0, expeditions:0, trades:0, scouts:0, defensesWon:0,
+      defensesLost:0, wraithWins:0, eventsResolved:0, tasksClaimed:0 };
+  }
+  const TASK_DEFS = [
+    { id:'build3', action:'build', name:'Postav nebo vylepši 3 budovy', target:3, reward:{ naquadah:350, trinium:180 } },
+    { id:'research1', action:'research', name:'Dokonči 1 výzkum', target:1, reward:{ naquadah:250, trinium:150, fragments:2 } },
+    { id:'battle1', action:'battleWin', name:'Vyhraj 1 bitvu', target:1, reward:{ naquadah:500, trinium:250, fragments:2 } },
+    { id:'trade2', action:'trade', name:'Obchoduj 2× (trh nebo AI)', target:2, reward:{ naquadah:300, trinium:200 } },
+    { id:'expedition1', action:'expedition', name:'Dokonči 1 expedici', target:1, reward:{ naquadah:350, trinium:200, fragments:3 } },
+    { id:'units10', action:'units', name:'Vyrob 10 jednotek', target:10, reward:{ naquadah:300, trinium:250 } },
+    { id:'scout1', action:'scout', name:'Prozkoumej 1 planetu', target:1, reward:{ naquadah:200, trinium:150 } }
+  ];
+  const WEEKLY_TASK = { id:'weekly', action:'build', name:'Týdenní: postav nebo vylepši 12 budov', target:12,
+    reward:{ naquadah:1500, trinium:900, fragments:6 } };
+  function weekKey(nowMs) {
+    const d = new Date(nowMs || Date.now());
+    const day = (d.getDay() + 6) % 7;
+    const monday = new Date(d.getFullYear(), d.getMonth(), d.getDate() - day);
+    return dayKey(monday.getTime());
+  }
+  function pickDailyTasks(nowMs) {
+    const key = dayKey(nowMs);
+    let hash = 0; for (let i = 0; i < key.length; i++) hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+    const pool = TASK_DEFS.slice();
+    const picked = [];
+    while (picked.length < 3 && pool.length) picked.push(pool.splice(hash % pool.length, 1)[0]);
+    return picked.map(def => ({ ...clone(def), progress:0, claimed:false }));
+  }
+  function defaultTasks(nowMs) {
+    return { day:dayKey(nowMs), daily:pickDailyTasks(nowMs), week:weekKey(nowMs),
+      weekly:{ ...clone(WEEKLY_TASK), progress:0, claimed:false } };
+  }
+  const MILESTONES = [
+    { id:'planets3', name:'3 planety', metric:'planets', target:3, reward:{ naquadah:600, trinium:350 } },
+    { id:'planets5', name:'5 planet', metric:'planets', target:5, reward:{ naquadah:1200, trinium:700, fragments:4 } },
+    { id:'alliance1', name:'První aliance', metric:'alliances', target:1, reward:{ naquadah:800, trinium:400, fragments:3 } },
+    { id:'hegemony25', name:'Hegemonie 25 %', metric:'hegemony', target:25, reward:{ naquadah:1000, trinium:600, fragments:4 } },
+    { id:'hegemony50', name:'Hegemonie 50 %', metric:'hegemony', target:50, reward:{ naquadah:2500, trinium:1500, fragments:10 } },
+    { id:'wraith1', name:'Poraz Wraithy v bitvě', metric:'wraithWins', target:1, reward:{ naquadah:1000, trinium:600, fragments:5 } },
+    { id:'research10', name:'10 úrovní výzkumu', metric:'researchTotal', target:10, reward:{ naquadah:900, trinium:600, fragments:5 } },
+    { id:'rank1', name:'První místo v žebříčku', metric:'rank1', target:1, reward:{ naquadah:2000, trinium:1200, fragments:8 } }
+  ];
+  const ACHIEVEMENTS = [
+    { id:'firstColony', name:'První kolonie', desc:'Kolonizuj planetu.', metric:'colonized', target:1, reward:{ naquadah:400, trinium:200 } },
+    { id:'conqueror', name:'Dobyvatel', desc:'Dobij 3 planety AI.', metric:'conquered', target:3, reward:{ naquadah:1200, trinium:700, fragments:5 } },
+    { id:'explorer', name:'Průzkumník galaxie', desc:'Dokonči 5 expedic.', metric:'expeditions', target:5, reward:{ naquadah:900, trinium:500, fragments:6 } },
+    { id:'builder', name:'Stavitel impéria', desc:'Dokonči 50 staveb.', metric:'builds', target:50, reward:{ naquadah:1500, trinium:900 } },
+    { id:'scientist', name:'Vědec', desc:'Dokonči 20 výzkumů.', metric:'research', target:20, reward:{ naquadah:1200, trinium:800, fragments:8 } },
+    { id:'trader', name:'Obchodník', desc:'Obchoduj 20×.', metric:'trades', target:20, reward:{ naquadah:1000, trinium:1000 } },
+    { id:'defender', name:'Obránce', desc:'Odraz 3 útoky AI.', metric:'defensesWon', target:3, reward:{ naquadah:1000, trinium:600, fragments:4 } },
+    { id:'ascended', name:'Povznesený', desc:'Dosáhni povznesení v kampani.', metric:'ascended', target:1, reward:{ naquadah:2000, trinium:1200, fragments:10 } },
+    { id:'destiny', name:'Signál Destiny', desc:'Rozlušti signál z počátku vesmíru.', metric:'destinyWon', target:1, reward:{ naquadah:3000, trinium:1800, fragments:12 } }
+  ];
+  const EVENT_DEFS = [
+    { id:'replicators', title:'Replikátoři', text:'Replikátoři napadli tvou loděnici. Zničit je, nebo je studovat?',
+      options:[
+        { id:'fight', label:'Bojovat', desc:'Morálka +4, kořist 400 Naq, riziko ztrát jednotek' },
+        { id:'study', label:'Studovat', desc:'Fragmenty +4 a výzkumný bonus, morálka −2' },
+        { id:'ignore', label:'Ignorovat', desc:'Morálka −5' } ] },
+    { id:'tokraAgent', title:"Tok'ra agent", text:"Tok'ra agent nabízí informace o AI rasách za podporu.",
+      options:[
+        { id:'pay', label:'Zaplatit 300 Naq', desc:'Vztahy se všemi +5, fragmenty +2' },
+        { id:'refuse', label:'Odmítnout', desc:'Bez následků' } ] },
+    { id:'colonyUnrest', title:'Nepokoje v kolonii', text:'Kolonisté žádají lepší podmínky a zásoby.',
+      options:[
+        { id:'invest', label:'Investovat 400 Naq / 200 Tri', desc:'Morálka +8' },
+        { id:'suppress', label:'Potlačit', desc:'Morálka −8, +200 Naq' },
+        { id:'listen', label:'Vyslechnout', desc:'Morálka +2' } ] },
+    { id:'solarStorm', title:'Sluneční bouře', text:'Bouře míří na tvé planety a může poškodit energetiku.',
+      options:[
+        { id:'shield', label:'Přesměrovat 30 energie', desc:'Bez škod, morálka +2' },
+        { id:'ride', label:'Nechat projít', desc:'Ztráta surovin a morálky' } ] },
+    { id:'ancientDiscovery', title:'Antický objev', text:'Průzkumníci našli antické zařízení.',
+      options:[
+        { id:'study', label:'Prostudovat', desc:'Artefakt +1 a fragmenty +3' },
+        { id:'sell', label:'Prodat nález', desc:'+700 Naq a +350 Tri' } ] },
+    { id:'refugees', title:'Uprchlíci', text:'Uprchlíci před válkou ras žádají azyl.',
+      options:[
+        { id:'accept', label:'Přijmout', desc:'Morálka +6, obyvatelé domova +3 tis., −250 Naq' },
+        { id:'turn', label:'Odmítnout', desc:'Morálka −5' } ] }
+  ];
+  const HERO_ABILITIES = {
+    engineer:{ name:'Technický zázrak', desc:'Zkrátí všechny fronty staveb a výzkumu o 10 min.', cooldownSec:3600 },
+    commander:{ name:'Válečný pokřik', desc:'Morálka +10 a útok flotil +15 % na 30 min.', cooldownSec:3600 },
+    diplomat:{ name:'Diplomatická ofenziva', desc:'Vztahy se všemi +6 a obchod +15 % na 30 min.', cooldownSec:3600 },
+    governor:{ name:'Mobilizace výroby', desc:'Produkce +15 % na 30 min a +300 Naq.', cooldownSec:3600 },
+    explorer:{ name:'Průzkumný instinkt', desc:'Fragmenty +3, energie +30 a šance na vybavení.', cooldownSec:3600 }
+  };
+  const EQUIPMENT = {
+    scanner:{ name:'Antický skener', slot:'device', desc:'Výzkum +6 %', bonuses:{ research:0.06 } },
+    zpmModule:{ name:'ZPM modul', slot:'device', desc:'Výroba +6 %', bonuses:{ production:0.06 } },
+    shieldArmor:{ name:'Štítová zbroj', slot:'armor', desc:'Obrana +8 %', bonuses:{ defense:0.08 } },
+    commandArmor:{ name:'Velitelská zbroj', slot:'armor', desc:'Útok +8 %', bonuses:{ attack:0.08 } },
+    naqTool:{ name:'Naquadahové nářadí', slot:'tool', desc:'Rychlost staveb +8 %', bonuses:{ buildSpeed:0.08 } },
+    tradeSeal:{ name:'Obchodní pečeť', slot:'tool', desc:'Obchod +8 % a diplomacie +5 %', bonuses:{ trade:0.08, diplomacy:0.05 } }
+  };
+  const EQUIPMENT_KEYS = Object.keys(EQUIPMENT);
+  function defaultV30(nowMs) {
+    return { difficulty:'normal', nextDifficulty:'normal',
+      settings:{ sound:true, vibration:true }, stats:defaultStats(), tasks:defaultTasks(nowMs),
+      milestonesClaimed:{}, achievementsClaimed:{}, equipmentInventory:{},
+      event:{ pending:null, cooldownSec:1200, history:[], seq:1 },
+      buffs:{ attackSec:0, tradeSec:0, productionSec:0 },
+      victory:{ achieved:false, dismissed:false, atAgeSec:0 }, ngPlus:0 };
+  }
+  function ensureV30(state, nowMs) {
+    const now = nowMs || state.lastTickAt || Date.now();
+    const d = defaultV30(now);
+    if (!DIFFICULTIES[state.difficulty]) state.difficulty = 'normal';
+    if (!DIFFICULTIES[state.nextDifficulty]) state.nextDifficulty = state.difficulty;
+    state.settings = { sound: !state.settings || state.settings.sound !== false,
+      vibration: !state.settings || state.settings.vibration !== false };
+    const stats = defaultStats();
+    if (state.stats && typeof state.stats === 'object')
+      Object.keys(stats).forEach(k => { stats[k] = clamp(Math.floor(num(state.stats[k])), 0, 1000000); });
+    state.stats = stats;
+    if (!state.tasks || typeof state.tasks !== 'object') state.tasks = d.tasks;
+    if (state.tasks.day !== dayKey(now) || !Array.isArray(state.tasks.daily) || state.tasks.daily.length !== 3)
+      { state.tasks.day = dayKey(now); state.tasks.daily = pickDailyTasks(now); }
+    else state.tasks.daily = state.tasks.daily.map(t => {
+      const def = TASK_DEFS.find(x => x.id === t.id) || TASK_DEFS[0];
+      return { ...clone(def), progress:clamp(Math.floor(num(t.progress)), 0, def.target), claimed:t.claimed === true };
+    });
+    if (state.tasks.week !== weekKey(now) || !state.tasks.weekly)
+      { state.tasks.week = weekKey(now); state.tasks.weekly = { ...clone(WEEKLY_TASK), progress:0, claimed:false }; }
+    else state.tasks.weekly = { ...clone(WEEKLY_TASK),
+      progress:clamp(Math.floor(num(state.tasks.weekly.progress)), 0, WEEKLY_TASK.target),
+      claimed:state.tasks.weekly.claimed === true };
+    ['milestonesClaimed','achievementsClaimed'].forEach(key => {
+      const src = state[key] && typeof state[key] === 'object' ? state[key] : {};
+      const out = {}; Object.keys(src).forEach(k => { if (src[k] === true) out[k] = true; });
+      state[key] = out;
+    });
+    const inv = {};
+    if (state.equipmentInventory && typeof state.equipmentInventory === 'object')
+      EQUIPMENT_KEYS.forEach(k => { const n = clamp(Math.floor(num(state.equipmentInventory[k])), 0, 99); if (n) inv[k] = n; });
+    state.equipmentInventory = inv;
+    if (!state.event || typeof state.event !== 'object') state.event = d.event;
+    const pending = state.event.pending;
+    state.event.pending = (pending && EVENT_DEFS.some(e => e.id === pending.id) && num(pending.expiresSec) > 0)
+      ? { id:pending.id, expiresSec:clamp(Math.round(num(pending.expiresSec)), 1, 86400) } : null;
+    state.event.cooldownSec = clamp(Math.round(num(state.event.cooldownSec, 1200)), 0, 86400);
+    state.event.seq = Math.max(1, Math.floor(num(state.event.seq, 1)));
+    state.event.history = Array.isArray(state.event.history)
+      ? state.event.history.filter(h => h && typeof h === 'object').slice(0, 20)
+          .map(h => ({ title:String(h.title || '').slice(0,80), text:String(h.text || '').slice(0,300) }))
+      : [];
+    if (!state.buffs || typeof state.buffs !== 'object') state.buffs = d.buffs;
+    ['attackSec','tradeSec','productionSec'].forEach(k => {
+      state.buffs[k] = clamp(Math.round(num(state.buffs[k])), 0, 86400); });
+    if (!state.victory || typeof state.victory !== 'object') state.victory = d.victory;
+    state.victory = { achieved:state.victory.achieved === true,
+      dismissed:state.victory.dismissed === true,
+      atAgeSec:clamp(Math.floor(num(state.victory.atAgeSec)), 0, 1e9) };
+    state.ngPlus = clamp(Math.floor(num(state.ngPlus)), 0, 99);
+    (state.heroes || []).forEach(h => {
+      h.abilityCooldownSec = clamp(Math.round(num(h.abilityCooldownSec)), 0, 86400);
+      h.injuredSec = clamp(Math.round(num(h.injuredSec)), 0, 86400);
+      const eq = h.equipment && typeof h.equipment === 'object' ? h.equipment : {};
+      h.equipment = {};
+      ['device','armor','tool'].forEach(slot => {
+        if (EQUIPMENT[eq[slot]] && EQUIPMENT[eq[slot]].slot === slot) h.equipment[slot] = eq[slot];
+      });
+    });
+    return state;
+  }
+  function rewardText(reward) {
+    const parts = [];
+    if (reward.naquadah) parts.push(reward.naquadah + ' Naq');
+    if (reward.trinium) parts.push(reward.trinium + ' Tri');
+    if (reward.fragments) parts.push(reward.fragments + ' fragmentů');
+    return parts.join(', ');
+  }
+  function grantReward(state, reward) {
+    const mult = difficultyDef(state).reward;
+    const granted = { naquadah:Math.round(num(reward.naquadah) * mult),
+      trinium:Math.round(num(reward.trinium) * mult),
+      fragments:Math.round(num(reward.fragments) * mult) };
+    addResourceCapped(state, 'naquadah', granted.naquadah);
+    addResourceCapped(state, 'trinium', granted.trinium);
+    state.techFragments += granted.fragments;
+    return granted;
+  }
+  function recordAction(state, action, amount) {
+    ensureV30(state);
+    amount = Math.max(0, Math.floor(num(amount, 1)));
+    if (!amount) return;
+    if (state.stats[action] !== undefined) state.stats[action] += amount;
+    const statMap = { build:'builds', research:'research', battleWin:'battlesWon',
+      battleLoss:'battlesLost', expedition:'expeditions', trade:'trades', scout:'scouts',
+      colonize:'colonized', conquer:'conquered', units:'units', defenseWin:'defensesWon',
+      defenseLoss:'defensesLost', wraithWin:'wraithWins' };
+    if (statMap[action] && statMap[action] !== action) state.stats[statMap[action]] += amount;
+    state.tasks.daily.concat([state.tasks.weekly]).forEach(task => {
+      if (task.action === action && !task.claimed)
+        task.progress = Math.min(task.target, task.progress + amount);
+    });
+  }
+  function claimTask(state, taskId) {
+    ensureV30(state);
+    const task = state.tasks.daily.concat([state.tasks.weekly]).find(t => t.id === taskId);
+    if (!task) return { ok:false, reason:'Úkol nebyl nalezen.' };
+    if (task.claimed) return { ok:false, reason:'Odměna už byla vyzvednuta.' };
+    if (task.progress < task.target)
+      return { ok:false, reason:'Úkol ještě není hotový (' + task.progress + '/' + task.target + ').' };
+    task.claimed = true;
+    const granted = grantReward(state, task.reward);
+    state.stats.tasksClaimed++;
+    return { ok:true, reward:granted, text:'Úkol splněn: ' + task.name + '. Odměna ' + rewardText(granted) + '.' };
+  }
+  function hegemonyPercent(state) {
+    const player = playerPlanets(state).length;
+    return state.planets.length ? Math.round(player / state.planets.length * 100) : 0;
+  }
+  function metricValue(state, metric) {
+    ensureV30(state);
+    if (metric === 'planets') return playerPlanets(state).length;
+    if (metric === 'alliances') return state.aiFactions.filter(f => f.status === 'alliance').length;
+    if (metric === 'hegemony') return hegemonyPercent(state);
+    if (metric === 'researchTotal') return playerResearchTotal(state);
+    if (metric === 'rank1') return raceRanking(state, 'score').playerRank === 1 ? 1 : 0;
+    if (metric === 'ascended') return ensureCampaign(state).ascension.ascended ? 1 : 0;
+    if (metric === 'destinyWon') return ensureCampaign(state).destiny.won ? 1 : 0;
+    return num(state.stats[metric]);
+  }
+  function milestoneStatus(state) {
+    ensureV30(state);
+    return MILESTONES.map(def => ({ ...clone(def), value:metricValue(state, def.metric),
+      done:metricValue(state, def.metric) >= def.target, claimed:state.milestonesClaimed[def.id] === true }));
+  }
+  function achievementStatus(state) {
+    ensureV30(state);
+    return ACHIEVEMENTS.map(def => ({ ...clone(def), value:metricValue(state, def.metric),
+      done:metricValue(state, def.metric) >= def.target, claimed:state.achievementsClaimed[def.id] === true }));
+  }
+  function claimMilestone(state, id) {
+    ensureV30(state);
+    const def = MILESTONES.find(m => m.id === id);
+    if (!def) return { ok:false, reason:'Milník nebyl nalezen.' };
+    if (state.milestonesClaimed[id]) return { ok:false, reason:'Odměna za milník už byla vyzvednuta.' };
+    if (metricValue(state, def.metric) < def.target) return { ok:false, reason:'Milník ještě není splněný.' };
+    state.milestonesClaimed[id] = true;
+    const granted = grantReward(state, def.reward);
+    return { ok:true, reward:granted, text:'Milník ' + def.name + ' splněn. Odměna ' + rewardText(granted) + '.' };
+  }
+  function claimAchievement(state, id) {
+    ensureV30(state);
+    const def = ACHIEVEMENTS.find(m => m.id === id);
+    if (!def) return { ok:false, reason:'Úspěch nebyl nalezen.' };
+    if (state.achievementsClaimed[id]) return { ok:false, reason:'Odměna za úspěch už byla vyzvednuta.' };
+    if (metricValue(state, def.metric) < def.target) return { ok:false, reason:'Úspěch ještě není splněný.' };
+    state.achievementsClaimed[id] = true;
+    const granted = grantReward(state, def.reward);
+    return { ok:true, reward:granted, text:'Úspěch ' + def.name + ' splněn. Odměna ' + rewardText(granted) + '.' };
+  }
+  function statistics(state) {
+    ensureV30(state);
+    const ranking = raceRanking(state, 'score');
+    return { ...clone(state.stats), hegemony:hegemonyPercent(state),
+      planets:playerPlanets(state).length, rank:ranking.playerRank, races:ranking.total,
+      researchTotal:playerResearchTotal(state), ageSec:Math.floor(num(state.ageSec)),
+      difficulty:difficultyOf(state), ngPlus:state.ngPlus,
+      achievements:Object.keys(state.achievementsClaimed).length,
+      milestones:Object.keys(state.milestonesClaimed).length };
+  }
+  function checkVictory(state, events) {
+    ensureV30(state);
+    if (state.victory.achieved || !state.raceId) return false;
+    if (hegemonyPercent(state) >= 50 && raceRanking(state, 'score').playerRank === 1) {
+      state.victory = { achieved:true, dismissed:false, atAgeSec:Math.floor(num(state.ageSec)) };
+      const text = 'Vítězství impéria: držíš aspoň polovinu planet a vedeš žebříček ras. ' +
+        'Můžeš pokračovat ve hře, nebo v Domů spustit New Game+ se zachovanými úspěchy.';
+      pushMessage(state, null, 'Vítězství impéria', text, 'event');
+      if (events) events.push(text);
+      return true;
+    }
+    return false;
+  }
+  function dismissVictory(state) {
+    ensureV30(state); state.victory.dismissed = true; return { ok:true };
+  }
+  function spawnEvent(state, rng, events) {
+    ensureV30(state);
+    if (state.event.pending || !state.raceId) return null;
+    const def = EVENT_DEFS[Math.floor(rng() * EVENT_DEFS.length) % EVENT_DEFS.length];
+    state.event.pending = { id:def.id, expiresSec:86400 };
+    state.event.seq++;
+    const text = 'Událost čeká na Domů: ' + def.title + '.';
+    pushMessage(state, null, 'Událost: ' + def.title, def.text, 'event');
+    if (events) events.push(text);
+    return def;
+  }
+  function pendingEvent(state) {
+    ensureV30(state);
+    if (!state.event.pending) return null;
+    const def = EVENT_DEFS.find(e => e.id === state.event.pending.id);
+    return def ? { ...clone(def), expiresSec:state.event.pending.expiresSec } : null;
+  }
+  function chooseEvent(state, optionId, rng) {
+    rng = typeof rng === 'function' ? rng : Math.random;
+    ensureV30(state);
+    const pending = pendingEvent(state);
+    if (!pending) return { ok:false, reason:'Žádná událost nečeká.' };
+    const option = pending.options.find(o => o.id === optionId);
+    if (!option) return { ok:false, reason:'Neznámá volba události.' };
+    const key = pending.id + ':' + optionId;
+    let text = '';
+    if (key === 'replicators:fight') {
+      const loss = rng() < 0.4 ? Math.min(3, state.reserveUnits.infantry || 0) : 0;
+      state.reserveUnits.infantry -= loss; state.stats.losses += loss;
+      state.morale = clamp(state.morale + 4, 10, 100);
+      addResourceCapped(state, 'naquadah', 400);
+      text = 'Replikátoři zničeni. Kořist 400 Naq, morálka +4' + (loss ? ', ztráty ' + loss + ' pěchoty.' : ', bez ztrát.');
+    } else if (key === 'replicators:study') {
+      state.techFragments += 4; state.scienceBankSec = num(state.scienceBankSec) + 600;
+      state.morale = clamp(state.morale - 2, 10, 100);
+      text = 'Studium Replikátorů: +4 fragmenty a výzkumný bonus 10 min, morálka −2.';
+    } else if (key === 'replicators:ignore') {
+      state.morale = clamp(state.morale - 5, 10, 100); text = 'Replikátoři zmizeli, lidé jsou znepokojeni. Morálka −5.';
+    } else if (key === 'tokraAgent:pay') {
+      if (state.resources.naquadah < 300) return { ok:false, reason:'Zaplatit agentovi vyžaduje 300 Naq.' };
+      state.resources.naquadah -= 300; state.techFragments += 2;
+      state.aiFactions.forEach(f => { f.relation = clamp(f.relation + 5, -100, 100); });
+      text = "Tok'ra agent pomohl: vztahy se všemi +5, +2 fragmenty.";
+    } else if (key === 'tokraAgent:refuse') text = 'Agent odešel bez následků.';
+    else if (key === 'colonyUnrest:invest') {
+      if (state.resources.naquadah < 400 || state.resources.trinium < 200)
+        return { ok:false, reason:'Investice vyžaduje 400 Naq a 200 Tri.' };
+      state.resources.naquadah -= 400; state.resources.trinium -= 200;
+      state.morale = clamp(state.morale + 8, 10, 100); text = 'Investice uklidnila kolonii. Morálka +8.';
+    } else if (key === 'colonyUnrest:suppress') {
+      state.morale = clamp(state.morale - 8, 10, 100); addResourceCapped(state, 'naquadah', 200);
+      text = 'Nepokoje potlačeny. Morálka −8, +200 Naq.';
+    } else if (key === 'colonyUnrest:listen') {
+      state.morale = clamp(state.morale + 2, 10, 100); text = 'Kolonisté byli vyslechnuti. Morálka +2.';
+    } else if (key === 'solarStorm:shield') {
+      if (state.resources.energy < 30) return { ok:false, reason:'Ochrana před bouří vyžaduje 30 energie.' };
+      state.resources.energy -= 30; state.morale = clamp(state.morale + 2, 10, 100);
+      text = 'Bouře prošla bez škod. Morálka +2.';
+    } else if (key === 'solarStorm:ride') {
+      const lostN = Math.min(state.resources.naquadah, 300);
+      const lostT = Math.min(state.resources.trinium, 150);
+      state.resources.naquadah -= lostN; state.resources.trinium -= lostT;
+      state.morale = clamp(state.morale - 4, 10, 100);
+      text = 'Bouře poškodila zásoby: −' + Math.round(lostN) + ' Naq, −' + Math.round(lostT) + ' Tri, morálka −4.';
+    } else if (key === 'ancientDiscovery:study') {
+      ensureCampaign(state).ascension.artifacts += 1; state.techFragments += 3;
+      text = 'Antické zařízení prostudováno: artefakt +1, fragmenty +3.';
+    } else if (key === 'ancientDiscovery:sell') {
+      addResourceCapped(state, 'naquadah', 700); addResourceCapped(state, 'trinium', 350);
+      text = 'Nález prodán: +700 Naq a +350 Tri.';
+    } else if (key === 'refugees:accept') {
+      if (state.resources.naquadah < 250) return { ok:false, reason:'Přijetí uprchlíků vyžaduje 250 Naq na zásoby.' };
+      state.resources.naquadah -= 250; state.morale = clamp(state.morale + 6, 10, 100);
+      const home = playerPlanets(state)[0]; if (home) home.population += 3;
+      text = 'Uprchlíci přijati. Morálka +6, obyvatelé domova +3 tis.';
+    } else if (key === 'refugees:turn') {
+      state.morale = clamp(state.morale - 5, 10, 100); text = 'Uprchlíci odmítnuti. Morálka −5.';
+    } else return { ok:false, reason:'Neznámá volba události.' };
+    state.event.pending = null;
+    state.event.cooldownSec = Math.round((2700 + rng() * 2700) / difficultyDef(state).eventFreq);
+    state.event.history.unshift({ title:pending.title, text });
+    state.event.history = state.event.history.slice(0, 20);
+    state.stats.eventsResolved++;
+    pushMessage(state, null, 'Událost: ' + pending.title, text, 'event');
+    return { ok:true, text };
+  }
+  function gainEquipment(state, rng) {
+    ensureV30(state);
+    const key = EQUIPMENT_KEYS[Math.floor(rng() * EQUIPMENT_KEYS.length) % EQUIPMENT_KEYS.length];
+    state.equipmentInventory[key] = (state.equipmentInventory[key] || 0) + 1;
+    return key;
+  }
+  function equipHero(state, heroId, itemKey) {
+    ensureV30(state);
+    const hero = (state.heroes || []).find(h => h.id === heroId);
+    const item = EQUIPMENT[itemKey];
+    if (!hero || !item) return { ok:false, reason:'Hrdina nebo vybavení nebylo nalezeno.' };
+    if (!(state.equipmentInventory[itemKey] > 0)) return { ok:false, reason:'Toto vybavení nemáš v inventáři.' };
+    const old = hero.equipment[item.slot];
+    if (old === itemKey) return { ok:false, reason:'Hrdina už toto vybavení má.' };
+    state.equipmentInventory[itemKey]--;
+    if (!state.equipmentInventory[itemKey]) delete state.equipmentInventory[itemKey];
+    if (old) state.equipmentInventory[old] = (state.equipmentInventory[old] || 0) + 1;
+    hero.equipment[item.slot] = itemKey;
+    return { ok:true, text:hero.name + ' má vybavení ' + item.name + ' (' + item.desc + ').' };
+  }
+  function unequipHero(state, heroId, slot) {
+    ensureV30(state);
+    const hero = (state.heroes || []).find(h => h.id === heroId);
+    if (!hero || !hero.equipment[slot]) return { ok:false, reason:'V tomto slotu nic není.' };
+    const itemKey = hero.equipment[slot];
+    delete hero.equipment[slot];
+    state.equipmentInventory[itemKey] = (state.equipmentInventory[itemKey] || 0) + 1;
+    return { ok:true, text:EQUIPMENT[itemKey].name + ' vráceno do inventáře.' };
+  }
+  function injureHero(state, hero, sec, events) {
+    if (!hero || num(hero.injuredSec) > 0) return false;
+    hero.injuredSec = sec || 1800;
+    const text = hero.name + ' byl zraněn a odpočívá ' + Math.ceil(hero.injuredSec / 60) +
+      ' min. Do té doby nedává bonusy.';
+    pushMessage(state, null, 'Zraněný hrdina', text, 'warning');
+    if (events) events.push(text);
+    return true;
+  }
+  function useHeroAbility(state, heroId, rng) {
+    rng = typeof rng === 'function' ? rng : Math.random;
+    ensureV30(state);
+    const hero = (state.heroes || []).find(h => h.id === heroId);
+    if (!hero) return { ok:false, reason:'Hrdina nebyl nalezen.' };
+    if (hero.injuredSec > 0)
+      return { ok:false, reason:hero.name + ' je zraněný, odpočinek ještě ' + Math.ceil(hero.injuredSec / 60) + ' min.' };
+    if (hero.abilityCooldownSec > 0)
+      return { ok:false, reason:'Schopnost se nabíjí, zbývá ' + Math.ceil(hero.abilityCooldownSec / 60) + ' min.' };
+    const ability = HERO_ABILITIES[hero.role];
+    let text = '';
+    if (hero.role === 'engineer') {
+      playerPlanets(state).forEach(p => p.buildQueue.forEach(q => { q.remainingSec = Math.max(5, q.remainingSec - 600); }));
+      state.researchQueue.forEach(q => { q.remainingSec = Math.max(5, q.remainingSec - 600); });
+      text = hero.name + ': fronty staveb a výzkumu zkráceny o 10 min.';
+    } else if (hero.role === 'commander') {
+      state.morale = clamp(state.morale + 10, 10, 100); state.buffs.attackSec = 1800;
+      text = hero.name + ': morálka +10 a útok flotil +15 % na 30 min.';
+    } else if (hero.role === 'diplomat') {
+      state.aiFactions.forEach(f => { f.relation = clamp(f.relation + 6, -100, 100); });
+      state.buffs.tradeSec = 1800;
+      text = hero.name + ': vztahy se všemi +6 a obchod +15 % na 30 min.';
+    } else if (hero.role === 'governor') {
+      state.buffs.productionSec = 1800; addResourceCapped(state, 'naquadah', 300);
+      text = hero.name + ': produkce +15 % na 30 min a +300 Naq.';
+    } else {
+      state.techFragments += 3;
+      state.resources.energy = clamp(state.resources.energy + 30, 0, energyCapacity(state));
+      text = hero.name + ': +3 fragmenty a +30 energie.';
+      if (rng() < 0.5) {
+        const itemKey = gainEquipment(state, rng);
+        text += ' Našel vybavení ' + EQUIPMENT[itemKey].name + '.';
+      }
+    }
+    hero.abilityCooldownSec = ability.cooldownSec;
+    gainHeroXp(state, [hero.role], 15);
+    pushMessage(state, null, 'Schopnost: ' + ability.name, text, 'event');
+    return { ok:true, text, ability:ability.name };
+  }
+  function setDifficulty(state, difficultyId, forNext) {
+    ensureV30(state);
+    if (!DIFFICULTIES[difficultyId]) return { ok:false, reason:'Neznámá obtížnost.' };
+    if (forNext && !state.needsRaceChoice) {
+      state.nextDifficulty = difficultyId;
+      return { ok:true, text:'Obtížnost pro další hru: ' + DIFFICULTIES[difficultyId].name + '.' };
+    }
+    state.difficulty = difficultyId; state.nextDifficulty = difficultyId;
+    return { ok:true, text:'Obtížnost: ' + DIFFICULTIES[difficultyId].name + '.' };
+  }
+  function setSetting(state, key, value) {
+    ensureV30(state);
+    if (!['sound','vibration'].includes(key)) return { ok:false, reason:'Neznámé nastavení.' };
+    state.settings[key] = value === true;
+    return { ok:true, settings:clone(state.settings) };
+  }
+  function newGamePlus(state, config, nowMs) {
+    ensureV30(state, nowMs);
+    const campaignWon = ensureCampaign(state).destiny.won;
+    if (!state.victory.achieved && !campaignWon)
+      return { ok:false, reason:'New Game+ se odemkne po vítězství impéria nebo kampaně Destiny.' };
+    const next = createInitialState(config, nowMs || Date.now());
+    next.ngPlus = state.ngPlus + 1;
+    next.difficulty = state.nextDifficulty || state.difficulty;
+    next.nextDifficulty = next.difficulty;
+    next.settings = clone(state.settings);
+    next.achievementsClaimed = clone(state.achievementsClaimed);
+    next.resources.naquadah += 500 * next.ngPlus;
+    next.resources.trinium += 300 * next.ngPlus;
+    next.techFragments += 3 * next.ngPlus;
+    ensureV30(next, nowMs);
+    return { ok:true, state:next,
+      text:'New Game+ ' + next.ngPlus + ': úspěchy zachovány, startovní bonus +' +
+        (500 * next.ngPlus) + ' Naq, +' + (300 * next.ngPlus) + ' Tri a +' +
+        (3 * next.ngPlus) + ' fragmentů. Zvol si rasu.' };
+  }
+  function processV30(state, elapsedSec, rng, events) {
+    ensureV30(state);
+    if (elapsedSec <= 0) return;
+    ['attackSec','tradeSec','productionSec'].forEach(k => {
+      state.buffs[k] = Math.max(0, state.buffs[k] - elapsedSec); });
+    (state.heroes || []).forEach(h => {
+      h.abilityCooldownSec = Math.max(0, num(h.abilityCooldownSec) - elapsedSec);
+      if (num(h.injuredSec) > 0) {
+        h.injuredSec = Math.max(0, h.injuredSec - elapsedSec);
+        if (!h.injuredSec) {
+          const text = h.name + ' se uzdravil a znovu dává bonusy.';
+          pushMessage(state, null, 'Hrdina uzdraven', text, 'event');
+          if (events) events.push(text);
+        }
+      }
+    });
+    if (state.event.pending) {
+      state.event.pending.expiresSec -= elapsedSec;
+      if (state.event.pending.expiresSec <= 0) {
+        const def = EVENT_DEFS.find(e => e.id === state.event.pending.id);
+        state.event.pending = null;
+        state.event.cooldownSec = 2700;
+        state.morale = clamp(state.morale - 2, 10, 100);
+        const text = 'Událost ' + (def ? def.title : '') + ' vypršela bez rozhodnutí. Morálka −2.';
+        state.event.history.unshift({ title:def ? def.title : 'Událost', text });
+        if (events) events.push(text);
+      }
+    } else if (state.raceId && state.ageSec > 900) {
+      state.event.cooldownSec -= elapsedSec;
+      if (state.event.cooldownSec <= 0) spawnEvent(state, rng, events);
+    }
+    checkVictory(state, events);
+  }
+
   return {
     VERSION, UNIT_KEYS, BUILDING_KEYS, RESEARCH_KEYS, LEGACY_RESEARCH_KEYS, RACES, BUILDINGS, UNITS, RESEARCH,
     TECH_BRANCHES, TECHS, TECH_BY_ID, RACE_TECHS, BRANCH_KEYS,
@@ -4212,6 +4776,12 @@
     atlantisRequirements, launchAtlantisExpedition, atlantisDefenseBonus, boostShield, buildDrones,
     evacuatePlanet, studyArtifact, gainKnowledge, oriFaithTotal, intervenePrior, confrontOri,
     destinyRequirements, buildIcarus, chargeIcarus, dialNinthChevron, resupplyDestiny,
-    chooseCampaignOption, processCampaign
+    chooseCampaignOption, processCampaign,
+    DIFFICULTIES, TASK_DEFS, WEEKLY_TASK, MILESTONES, ACHIEVEMENTS, EVENT_DEFS,
+    HERO_ABILITIES, EQUIPMENT, EQUIPMENT_KEYS, ensureV30, recordAction, claimTask,
+    milestoneStatus, achievementStatus, claimMilestone, claimAchievement, statistics,
+    hegemonyPercent, checkVictory, dismissVictory, pendingEvent, chooseEvent, spawnEvent,
+    gainEquipment, equipHero, unequipHero, useHeroAbility, injureHero,
+    setDifficulty, setSetting, newGamePlus, processV30, difficultyOf
   };
 });
