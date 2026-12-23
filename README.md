@@ -1,7 +1,10 @@
 # Stellar Command – Velení SGC
 
 Česká browserová strategická hra ve světě Hvězdné brány, inspirovaná SGWG
-(Stargate Webgame) a přizpůsobená na mobil. Aktuální verze **32**.
+(Stargate Webgame) a přizpůsobená na mobil. Aktuální verze **32.1**.
+
+**Hraj online:** https://lamanet007-cmd.github.io/SG/ (GitHub Pages, zdarma,
+bez vlastního build workflow a bez artefaktů).
 
 ## Spuštění
 - Node.js 18 nebo novější
@@ -182,8 +185,12 @@
 - **Save:** nový klíč v27, migrace z v26 i starších zachová postup.
 
 ## Nasazení
-Projekt je připraven pro Render jako Node web service (`render.yaml`, free plan).
-Health check: `/healthz`.
+Hra běží na GitHub Pages z veřejného repa: Settings → Pages → Deploy from
+a branch → `main` / `/ (root)`. Kořenový `index.html` přesměruje do `public/`,
+kde je celá statická hra; všechny cesty jsou relativní, takže hra funguje
+i na podcestě `/SG/` včetně PWA a offline. Žádný vlastní Actions workflow
+pro nasazení ani artefakty nejsou potřeba. Render se už nepoužívá; lokální
+Node server (`npm start`) zůstává jen pro vývoj.
 
 ## Verze 28 – audit rozložení a designu
 - Kontrola všech obrazovek na úzké mobilní šířce: hlavička už není sticky a
@@ -268,3 +275,13 @@ Health check: `/healthz`.
 - Zobrazují se na Domů, v Hrdinech i při náboru; nové rasy dostanou
   portrét podle role a archetypu. Bez nových mechanik; save v32
   migruje v31.1 i starší bez ztráty postupu.
+
+## Verze 32.1 – GitHub Pages a přenos uložené hry
+- Hlavní adresa je https://lamanet007-cmd.github.io/SG/ (GitHub Pages
+  z větve `main`, kořen repa, `.nojekyll`, relativní cesty, PWA scope
+  v podcestě `/SG/public/`). Žádný nový workflow ani artefakty.
+- Uložená hra je v localStorage konkrétní domény, takže se z Renderu na
+  github.io sama nepřenese. V Domů → Nastavení je **Exportovat uloženou
+  hru** (soubor `stellar-command-save.json`) a **Importovat uloženou hru**;
+  import poškozený soubor odmítne bez přepsání stávající pozice.
+- Bez nových mechanik; save klíč zůstává v32 a migruje i starší postup.

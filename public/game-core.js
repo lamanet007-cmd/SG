@@ -1,5 +1,5 @@
 'use strict';
-/* Stellar Command v32 – čisté herní jádro (prohlížeč i Node testy).
+/* Stellar Command v32.1 – čisté herní jádro (prohlížeč i Node testy).
    AI běží offline v prohlížeči, žádný server ani placené API. */
 (function (root, factory) {
   const api = factory();
@@ -7,7 +7,7 @@
   if (root) root.GameCore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
 
-  const VERSION = 'v32';
+  const VERSION = 'v32.1';
   const UNIT_KEYS = ['infantry', 'universal', 'ship', 'capital'];
   const BUILDING_KEYS = ['mineNaquadah', 'mineTrinium', 'powerPlant', 'housing', 'barracks', 'shipyard', 'researchLab', 'stargate', 'zpmReactor', 'warehouse', 'shieldGenerator', 'ancientArchive', 'defensePlatform'];
   const LEGACY_RESEARCH_KEYS = ['weapons', 'shields', 'hyperdrive', 'urbanization', 'mining'];
@@ -3018,7 +3018,7 @@
   function normalizeState(config, saved, nowMs) {
     const now = nowMs || Date.now();
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return createInitialState(config, now);
-    if (![VERSION, 'v31.1', 'v31', 'v30', 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'].includes(saved.version)) return migrateOldSave(config, saved, now);
+    if (![VERSION, 'v32', 'v31.1', 'v31', 'v30', 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'].includes(saved.version)) return migrateOldSave(config, saved, now);
     const fromV20 = saved.version === 'v20';
     const state = createInitialState(config, now);
     state.raceId = raceById(saved.raceId) ? saved.raceId : null;
@@ -4740,6 +4740,31 @@
     checkVictory(state, events);
   }
 
+  function exportSave(state, nowMs) {
+    return JSON.stringify({ app: 'stellar-command', kind: 'save', version: VERSION,
+      exportedAt: new Date(nowMs || Date.now()).toISOString(), state: state }, null, 2);
+  }
+  function importSave(config, text, nowMs) {
+    let data;
+    try { data = JSON.parse(String(text || '')); } catch (e) {
+      return { ok: false, reason: 'Soubor/kód není platný JSON. Uložená hra zůstala beze změny.' };
+    }
+    const saved = data && data.app === 'stellar-command' && data.state ? data.state : data;
+    const known = [VERSION, 'v32', 'v31.1', 'v31', 'v30', 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'];
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved) || !known.includes(saved.version) ||
+        !Array.isArray(saved.planets) || !saved.planets.length ||
+        !saved.resources || typeof saved.resources !== 'object' ||
+        !Number.isFinite(saved.resources.naquadah) || !Number.isFinite(saved.resources.trinium))
+      return { ok: false, reason: 'Tohle není uložená pozice Stellar Command. Uložená hra zůstala beze změny.' };
+    try {
+      const state = normalizeState(config, clone(saved), nowMs || Date.now());
+      if (!state || !Array.isArray(state.planets) || !state.planets.length)
+        return { ok: false, reason: 'Pozici se nepodařilo načíst. Uložená hra zůstala beze změny.' };
+      return { ok: true, state: state, text: 'Uložená pozice byla importována.' };
+    } catch (e) {
+      return { ok: false, reason: 'Pozici se nepodařilo načíst. Uložená hra zůstala beze změny.' };
+    }
+  }
   return {
     VERSION, UNIT_KEYS, BUILDING_KEYS, RESEARCH_KEYS, LEGACY_RESEARCH_KEYS, RACES, BUILDINGS, UNITS, RESEARCH,
     TECH_BRANCHES, TECHS, TECH_BY_ID, RACE_TECHS, BRANCH_KEYS,
@@ -4747,7 +4772,7 @@
     PLANET_SPECS, PLANET_SPEC_KEYS, SPEC_CHANGE_COST, SPEC_COOLDOWN_SEC, BUILD_TEMPLATES,
     STRATEGIES, PLANETS, DEFAULT_CONFIG, DAILY_BUILD_LIMIT,
     HERO_ROLES, HERO_ROLE_KEYS, HERO_NAMES, DIPLOMACY_STATES,
-    clone, raceById, createInitialState, normalizeState, chooseRace,
+    clone, raceById, createInitialState, normalizeState, chooseRace, exportSave, importSave,
     playerPlanets, productionPerMinute, energyCapacity, housingCapacity, unitCapacity,
     totalUnits, upkeepPerMinute, fleetPower, defensePower, hegemony,
     buildingCost, startBuilding, demolishBuilding, applyBuildingTemplate, upgradeAllBuildings,

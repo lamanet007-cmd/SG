@@ -1,11 +1,12 @@
 'use strict';
-/* Stellar Command v32 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
+/* Stellar Command v32.1 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
 const SAVE_KEY = 'stellar_save_v32';
 const V31_KEY = 'stellar_save_v31';
 const V30_KEY = 'stellar_save_v30';
 const V27_KEY = 'stellar_save_v27';
 const OLD_KEYS = [V31_KEY, V30_KEY, V27_KEY, 'stellar_save_v26', 'stellar_save_v25', 'stellar_save_v24', 'stellar_save_v23', 'stellar_save_v21', 'stellar_save_v20', 'stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
 let state = null;
+let gameConfig = null;
 let tickHandle = null;
 let saveCounter = 0;
 let lastSignature = '';
@@ -353,6 +354,7 @@ async function loadGame() {
     const response = await fetch('data.json', { cache: 'no-store' });
     if (response.ok) config = await response.json();
   } catch (error) { config = null; } // fallback: výchozí konfigurace v game-core
+  gameConfig = config;
   let saved = null;
   try {
     const raw = localStorage.getItem(SAVE_KEY) || OLD_KEYS.map(k => localStorage.getItem(k)).find(Boolean);
@@ -621,6 +623,33 @@ function renderSettingsHome(parent) {
   add(toggles, button('Vibrace: ' + (state.settings.vibration ? 'zapnuté' : 'vypnuté'), () => {
     GameCore.setSetting(state, 'vibration', !state.settings.vibration); saveGame(); renderAll();
   }));
+  add(c, node('p', 'muted', 'Přenos uložené hry (např. z Renderu na GitHub Pages): exportuj soubor a na nové adrese ho importuj. Import přepíše současnou pozici až po ověření souboru.'));
+  const saveRow = add(c, node('div', 'btn-row'));
+  add(saveRow, button('Exportovat uloženou hru', () => {
+    saveGame();
+    const blob = new Blob([GameCore.exportSave(state)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'stellar-command-save.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    notify('Uložená hra byla exportována do souboru stellar-command-save.json.');
+  }));
+  const fileInput = document.createElement('input');
+  fileInput.type = 'file'; fileInput.accept = 'application/json,.json'; fileInput.hidden = true;
+  fileInput.addEventListener('change', () => {
+    const file = fileInput.files && fileInput.files[0];
+    if (!file) return;
+    file.text().then(text => {
+      const r = GameCore.importSave(gameConfig, text, Date.now());
+      if (!r.ok) { notify(r.reason); return; }
+      if (!window.confirm('Importovat uloženou pozici? Současná pozice na této adrese se přepíše.')) return;
+      state = r.state; saveGame(); renderAll(); notify(r.text); feedback(true);
+    }).catch(() => notify('Soubor se nepodařilo přečíst. Uložená hra zůstala beze změny.'));
+    fileInput.value = '';
+  });
+  add(c, fileInput);
+  add(saveRow, button('Importovat uloženou hru', () => fileInput.click()));
   add(c, node('p', 'muted', 'PWA: v prohlížeči zvol „Přidat na plochu / Nainstalovat aplikaci“. Po prvním načtení hra funguje i offline.'));
   if (state.victory.achieved || GameCore.campaignStatus(state).destiny.won) {
     add(c, button('New Game+ (úspěchy zůstanou)', () => {
