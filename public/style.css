@@ -311,3 +311,19 @@ footer button{flex:0 1 auto}
   .race-main{gap:8px}
   .race-relation{min-width:34px;font-size:15px}
 }
+
+/* ===== v31.1 AI ještě kompaktněji: detail rasy není velká karta ===== */
+.race-detail{padding:8px 10px;margin:0 0 8px}
+.race-detail .row{margin:3px 0;font-size:13px}
+.race-detail .row>span{flex:0 1 auto}
+.race-detail .relation-bar{height:6px;margin:4px 0 2px}
+.ai-actions{gap:6px;margin-top:8px}
+.ai-actions button{flex:1 1 96px;min-height:40px;padding:7px 6px;font-size:13px;line-height:1.25}
+.ai-summary-stats{margin:6px 0}
+.ai-attention-title{margin:10px 0 4px}
+.attention-line{min-height:44px;padding:8px 10px;margin:5px 0}
+.race-main{min-height:50px;padding:6px 2px}
+@media (max-width:420px){
+  .ai-actions button{flex-basis:88px;font-size:12px}
+  .race-detail .row{font-size:12px}
+}

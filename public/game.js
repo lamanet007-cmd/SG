@@ -1,5 +1,5 @@
 'use strict';
-/* Stellar Command v31 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
+/* Stellar Command v31.1 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
 const SAVE_KEY = 'stellar_save_v31';
 const V30_KEY = 'stellar_save_v30';
 const V27_KEY = 'stellar_save_v27';
@@ -2017,7 +2017,6 @@ function renderAi() {
 
 function renderRanking(c) {
   const head = card(c, 'Žebříček ras');
-  add(head, node('p', 'muted', 'Skóre z planet a obyvatel, armády, výzkumu a ekonomiky. Šipka je změna pořadí od minulého snapshotu.'));
   const sortChips = chips(head, Object.keys(GameCore.RANKING_SORTS).map(k => ({
     label: GameCore.RANKING_SORTS[k], value: k
   })), ui.rankingSort, sort => { ui.rankingSort = sort; renderAi(); });
@@ -2138,7 +2137,6 @@ function priceChart() {
 function renderTrade(c) {
   const prices = GameCore.marketPrices(state);
   const market = card(c, 'Obchodní trh');
-  add(market, node('p', 'muted', 'Ceny se hýbou podle nabídky, poptávky, tvých obchodů a válek. Diplomat a obchodní pakty ceny zlepšují.'));
   row(market, 'Trinium (za 100 ks)', fmt(prices.trinium) + ' Naq');
   row(market, 'Naquadah (za 100 ks)', fmt(prices.naquadah) + ' Tri');
   add(market, priceChart());
@@ -2162,7 +2160,7 @@ function renderTrade(c) {
 
   const routes = card(c, 'Obchodní trasy');
   const routeList = GameCore.tradeRoutes(state);
-  if (!routeList.length) add(routes, node('p', 'muted', 'Žádná trasa. Uzavři obchodní pakt nebo alianci v Rasy a trasa začne vydělávat.'));
+  if (!routeList.length) add(routes, node('p', 'muted', 'Žádná trasa – uzavři obchodní pakt nebo alianci v Rasy.'));
   routeList.forEach(route => {
     const race = GameCore.raceById(route.raceId);
     row(routes, (race ? race.name : route.raceId) + ' (' + GameCore.DIPLOMACY_STATES[route.status] + ')',
@@ -2171,7 +2169,7 @@ function renderTrade(c) {
   if (routeList.length) row(routes, 'Celkový příjem tras', '+' + fmt(GameCore.tradeRouteIncome(state)) + ' Naq/min');
 
   const units = card(c, 'Nákup jednotek od AI');
-  add(units, node('p', 'muted', 'Okamžité dodání do rezervy od ras s nejlepšími vztahy. S rasou ve válce obchodovat nelze a jednotky se musí vejít do kasáren/loděnic.'));
+  add(units, node('p', 'muted', 'Okamžité dodání do rezervy, musí se vejít do kasáren/loděnic.'));
   const qr = add(units, node('div', 'row'));
   add(qr, node('span', '', 'Počet'));
   add(qr, stepper(ui.buyUnitQty, 1, 1, 50, v => { ui.buyUnitQty = v; renderAi(); }, ' ks'));
@@ -2199,25 +2197,24 @@ function renderRaceDetail(parent, faction, race, planets) {
     .filter(p => p.status === 'ai' && p.ownerRaceId === faction.raceId)
     .map(p => p.name);
   row(detail, 'Planety', planets + (planetNames.length ? ' · ' + planetNames.join(', ') : ''));
-  row(detail, 'Síla', fmt(faction.power) + ' · tvá moc ' + fmt(GameCore.playerPower(state)));
+  row(detail, 'Síla / tvoje', fmt(faction.power) + ' / ' + fmt(GameCore.playerPower(state)));
   const aiRes = faction.research || { military:0, economy:0, exploration:0 };
   const aheadBy = GameCore.aiResearchTotal(faction) - GameCore.playerResearchTotal(state);
-  row(detail, 'Výzkum', GameCore.aiResearchTotal(faction) + ' úrovní (vojenský ' +
-    (aiRes.military || 0) + ' · ekonomika ' + (aiRes.economy || 0) +
-    ' · průzkum ' + (aiRes.exploration || 0) + ')' +
-    (aheadBy > 0 ? ' – před tebou o ' + aheadBy : aheadBy < 0 ? ' – za tebou o ' + (-aheadBy) : ' – stejně jako ty'));
+  row(detail, 'Výzkum', GameCore.aiResearchTotal(faction) + ' (voj ' +
+    (aiRes.military || 0) + ' · eko ' + (aiRes.economy || 0) +
+    ' · průz ' + (aiRes.exploration || 0) + ')' +
+    (aheadBy > 0 ? ' · +' + aheadBy + ' před tebou' : aheadBy < 0 ? ' · ' + aheadBy + ' za tebou' : ' · stejně'));
   row(detail, 'Doktrína', GameCore.DOCTRINES[faction.doctrine || GameCore.doctrineForRace(race)].name);
   const newRace = state.newRaces ? state.newRaces.find(r => r.id === faction.raceId) : null;
   if (newRace) {
-    row(detail, 'Původ nové rasy', newRace.originLabel + ' · domov ' + newRace.home);
-    add(detail, node('p', 'muted', 'Povaha: agrese ' + Math.round(newRace.aggression * 100) +
-      ' %, těžba ×' + fmt1(newRace.mining) + ', armáda ×' + fmt1(newRace.army) +
-      ', výzkum ×' + fmt1(newRace.research) + '.'));
-    add(detail, node('h4', 'ai-attention-title', 'Nová rasa'));
-    const supportBtns = add(detail, node('div', 'btn-row'));
-    [['Uznat nezávislost', 'recognize'], ['Dar nové rase (300 Naq / 200 Tri)', 'gift'],
-     ['Spojenectví s novou rasou', 'alliance'], ['Tribut od nové rasy', 'tribute'],
-     ['Potlačit (válka)', 'suppress']
+    row(detail, 'Původ', newRace.originLabel + ' · domov ' + newRace.home);
+    row(detail, 'Povaha', 'agrese ' + Math.round(newRace.aggression * 100) +
+      ' % · těžba ×' + fmt1(newRace.mining) + ' · armáda ×' + fmt1(newRace.army) +
+      ' · výzkum ×' + fmt1(newRace.research));
+    const supportBtns = add(detail, node('div', 'btn-row ai-actions'));
+    [['Uznat', 'recognize'], ['Dar 300/200', 'gift'],
+     ['Spojenectví', 'alliance'], ['Tribut', 'tribute'],
+     ['Potlačit', 'suppress']
     ].forEach(([label, action]) => {
       add(supportBtns, button(label, () => {
         const r = GameCore.supportNewRace(state, faction.raceId, action);
@@ -2231,19 +2228,18 @@ function renderRaceDetail(parent, faction, race, planets) {
   const bar = add(detail, node('div', 'progress relation-bar'));
   const fill = add(bar, node('i', relationClass(faction.relation)));
   fill.style.width = Math.round((faction.relation + 100) / 2) + '%';
-  add(detail, node('p', 'muted', 'Spojenec a pakt o neútočení na tebe neútočí. Obchodní pakt a aliance dávají trasu. Útok na rasu v paktu vztahy se všemi zhorší.'));
   const actions = [];
-  actions.push(['Dar (200 Naq / 100 Tri)', 'gift']);
-  if (faction.status === 'war') actions.push(['Nabídnout mír', 'offer_peace']);
+  actions.push(['Dar 200/100', 'gift']);
+  if (faction.status === 'war') actions.push(['Mír', 'offer_peace']);
   if (faction.status === 'neutral') {
-    actions.push(['Pakt o neútočení', 'propose_nonaggression']);
+    actions.push(['Pakt neútočení', 'propose_nonaggression']);
     actions.push(['Obchodní pakt', 'propose_trade']);
   }
   if (faction.status === 'nonaggression') actions.push(['Obchodní pakt', 'propose_trade']);
   if (faction.status === 'trade') actions.push(['Aliance', 'propose_alliance']);
-  if (faction.status !== 'war') actions.push(['Požadovat tribut', 'demand_tribute']);
-  if (faction.status !== 'war') actions.push(['Vyhlásit válku', 'declare_war']);
-  const btns = add(detail, node('div', 'btn-row'));
+  if (faction.status !== 'war') actions.push(['Tribut', 'demand_tribute']);
+  if (faction.status !== 'war') actions.push(['Válka', 'declare_war']);
+  const btns = add(detail, node('div', 'btn-row ai-actions'));
   actions.forEach(([label, action]) => {
     add(btns, button(label, () => {
       const result = GameCore.diplomacyAction(state, faction.raceId, action);
@@ -2253,20 +2249,18 @@ function renderRaceDetail(parent, faction, race, planets) {
   });
   const quote = GameCore.techExchangeQuote(state, faction.raceId);
   if (quote.ok) {
-    add(detail, node('p', 'muted', 'Technologie k výměně: ' + quote.techName +
-      ' (AI úroveň ' + quote.aiLevel + ') za ' + fmt(quote.cost.naquadah) + ' Naq, ' +
-      fmt(quote.cost.trinium) + ' Tri a ' + quote.cost.fragments + ' fragmentů. ' +
-      'Krádež: šance ' + Math.round(GameCore.stealTechChance(state, faction) * 100) +
-      ' %, stojí 20 energie, odhalení zhorší vztahy a může znamenat válku.'));
-    const techBtns = add(detail, node('div', 'btn-row'));
-    const buyBtn = button('Vyměnit technologii ' + quote.techName, () => {
+    row(detail, 'Tech: ' + quote.techName + ' (AI ' + quote.aiLevel + ')',
+      fmt(quote.cost.naquadah) + ' Naq · ' + fmt(quote.cost.trinium) + ' Tri · ' +
+      quote.cost.fragments + ' frag.');
+    const techBtns = add(detail, node('div', 'btn-row ai-actions'));
+    const buyBtn = button('Vyměnit', () => {
       const result = GameCore.buyTechFromAi(state, faction.raceId);
       if (!result.ok) { notify(result.reason); return; }
       saveGame(); renderAll(); notify(result.text);
     }, 'primary');
     buyBtn.disabled = faction.status === 'war' || faction.relation < -20;
     add(techBtns, buyBtn);
-    add(techBtns, button('Ukradnout technologii', () => {
+    add(techBtns, button('Ukradnout (' + Math.round(GameCore.stealTechChance(state, faction) * 100) + ' %, 20 en.)', () => {
       const result = GameCore.stealTech(state, faction.raceId);
       if (!result.ok) { notify(result.reason); return; }
       saveGame(); renderAll(); notify(result.text);
@@ -2274,11 +2268,6 @@ function renderRaceDetail(parent, faction, race, planets) {
   }
 }
 function renderRaces(c) {
-  const head = card(c, 'Rasy');
-  add(head, node('p', 'muted', 'Války a horší vztahy jsou nahoře. Ťukni na rasu pro detail a akce.'));
-  row(head, 'Tvá moc', fmt(GameCore.playerPower(state)));
-  const cmp = GameCore.researchComparison(state);
-  row(head, 'Tvůj výzkum', cmp.player + ' úrovní · ras před tebou: ' + cmp.ahead);
   const ranking = GameCore.raceRanking(state, 'score');
   const rankByRace = {};
   ranking.rows.forEach(r => { rankByRace[r.raceId] = r.scoreRank; });
@@ -2318,7 +2307,16 @@ function renderRaces(c) {
 
 window.addEventListener('DOMContentLoaded', loadGame);
 if ('serviceWorker' in navigator) {
+  let swReloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (swReloaded || sessionStorage.getItem('sg-sw-reloaded')) return;
+    swReloaded = true;
+    try { sessionStorage.setItem('sg-sw-reloaded', '1'); } catch (e) { /* ignore */ }
+    window.location.reload();
+  });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('sw.js').catch(() => { /* offline je bonus */ });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+      .then(reg => reg.update())
+      .catch(() => { /* offline je bonus */ });
   });
 }

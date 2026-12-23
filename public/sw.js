@@ -1,10 +1,15 @@
 'use strict';
-/* Stellar Command v31 – offline cache statických souborů. */
-const CACHE = 'stellar-command-v31';
-const ASSETS = ['./', 'index.html', 'style.css', 'game.js', 'game-core.js',
-  'data.json', 'manifest.webmanifest', 'icon.svg', 'icon-maskable.svg', '404.html'];
+/* Stellar Command v31.1 – offline cache; HTML/JS/CSS vždy network-first bez HTTP cache,
+   aby po nasazení nové verze nikdy nezůstala viset stará. */
+const CACHE = 'stellar-command-v31.1';
+const ASSETS = ['./', 'index.html', 'style.css?v=31.1', 'game.js?v=31.1',
+  'game-core.js?v=31.1', 'data.json', 'manifest.webmanifest',
+  'icon.svg', 'icon-maskable.svg', '404.html'];
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE)
+    .then(cache => Promise.all(ASSETS.map(url =>
+      fetch(url, { cache: 'no-store' }).then(res => cache.put(url, res)))))
+    .then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys()
@@ -13,9 +18,10 @@ self.addEventListener('activate', event => {
 });
 self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET') return;
-  event.respondWith(fetch(event.request).then(response => {
+  event.respondWith(fetch(event.request, { cache: 'no-store' }).then(response => {
     const copy = response.clone();
     caches.open(CACHE).then(cache => cache.put(event.request, copy)).catch(() => {});
     return response;
-  }).catch(() => caches.match(event.request).then(cached => cached || caches.match('index.html'))));
+  }).catch(() => caches.match(event.request, { ignoreSearch: true })
+    .then(cached => cached || caches.match('index.html'))));
 });
