@@ -327,3 +327,9 @@ footer button{flex:0 1 auto}
   .ai-actions button{flex-basis:88px;font-size:12px}
   .race-detail .row{font-size:12px}
 }
+
+/* ===== v32 portréty hrdinů: sprite 5×4, kruhový ořez, písmena jen fallback ===== */
+.avatar{background-repeat:no-repeat;background-size:500% 400%;overflow:hidden;
+  border:2px solid rgba(255,255,255,.22)}
+.avatar-portrait{color:transparent;text-shadow:none}
+@media (max-width:480px){.avatar{width:52px;height:52px}}

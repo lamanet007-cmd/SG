@@ -1,9 +1,9 @@
 'use strict';
-/* Stellar Command v31.1 – offline cache; HTML/JS/CSS vždy network-first bez HTTP cache,
+/* Stellar Command v32 – offline cache; HTML/JS/CSS vždy network-first bez HTTP cache,
    aby po nasazení nové verze nikdy nezůstala viset stará. */
-const CACHE = 'stellar-command-v31.1';
-const ASSETS = ['./', 'index.html', 'style.css?v=31.1', 'game.js?v=31.1',
-  'game-core.js?v=31.1', 'data.json', 'manifest.webmanifest',
+const CACHE = 'stellar-command-v32';
+const ASSETS = ['./', 'index.html', 'style.css?v=32', 'game.js?v=32',
+  'game-core.js?v=32', 'heroes-data.js?v=32', 'data.json', 'manifest.webmanifest',
   'icon.svg', 'icon-maskable.svg', '404.html'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE)

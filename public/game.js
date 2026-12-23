@@ -1,9 +1,10 @@
 'use strict';
-/* Stellar Command v31.1 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
-const SAVE_KEY = 'stellar_save_v31';
+/* Stellar Command v32 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
+const SAVE_KEY = 'stellar_save_v32';
+const V31_KEY = 'stellar_save_v31';
 const V30_KEY = 'stellar_save_v30';
 const V27_KEY = 'stellar_save_v27';
-const OLD_KEYS = [V30_KEY, V27_KEY, 'stellar_save_v26', 'stellar_save_v25', 'stellar_save_v24', 'stellar_save_v23', 'stellar_save_v21', 'stellar_save_v20', 'stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
+const OLD_KEYS = [V31_KEY, V30_KEY, V27_KEY, 'stellar_save_v26', 'stellar_save_v25', 'stellar_save_v24', 'stellar_save_v23', 'stellar_save_v21', 'stellar_save_v20', 'stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
 let state = null;
 let tickHandle = null;
 let saveCounter = 0;
@@ -1822,10 +1823,54 @@ function assignmentText(hero) {
   }
   return 'nepřiřazen';
 }
+
+/* v32 portréty: 4 sprite sheety 5 sloupců (role) × 4 řádky (rasy), 80 tváří.
+   Pořadí ras odpovídá řádkům sheetů; permutace sloupců jen ladí tvář ke jménu
+   (např. Noxové Anteaus/Lya), každý hrdina rasy má vlastní tvář. */
+const HERO_PORTRAIT_RACES = ['earth','goauld','wraith','tollan','optric','aschen','genii','travelers',
+  'outcasts','asgard','ancient','ori','replicator','tokra','jaffa','nox'];
+const HERO_PORTRAIT_COLS = {
+  goauld:[1,0,3,2,4], wraith:[1,0,2,3,4], ancient:[1,0,2,3,4], ori:[1,2,3,0,4],
+  replicator:[4,1,2,3,0], jaffa:[3,0,1,2,4], nox:[1,0,2,3,4]
+};
+function heroPortrait(hero) {
+  const sheets = window.HERO_PORTRAITS || [];
+  if (!sheets.length) return null;
+  const raceId = hero.raceId || state.raceId || 'earth';
+  let idx = HERO_PORTRAIT_RACES.indexOf(raceId);
+  if (idx < 0) { /* nová/emergentní rasa: stabilní archetyp podle id, nikdy prázdno */
+    let hash = 0;
+    for (const ch of String(raceId)) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+    idx = hash % HERO_PORTRAIT_RACES.length;
+  }
+  const roleIdx = Math.max(0, GameCore.HERO_ROLE_KEYS.indexOf(hero.role));
+  const cols = HERO_PORTRAIT_COLS[HERO_PORTRAIT_RACES[idx]];
+  const col = cols ? cols[roleIdx] : roleIdx;
+  const row = idx % 4;
+  return { src: sheets[Math.floor(idx / 4)], col, row };
+}
+function heroAvatar(hero) {
+  const avatar = node('div', 'avatar', initials(hero.name));
+  avatar.style.backgroundColor = raceColor(state.raceId);
+  avatar.setAttribute('role', 'img');
+  avatar.setAttribute('aria-label', 'Portrét hrdiny ' + hero.name);
+  const portrait = heroPortrait(hero);
+  if (portrait) {
+    avatar.classList.add('avatar-portrait');
+    avatar.style.backgroundImage = 'url("' + portrait.src + '")';
+    avatar.style.backgroundPosition = (portrait.col * 25) + '% ' + (portrait.row * 100 / 3) + '%';
+    const probe = new Image();
+    probe.onerror = () => { /* fallback: písmena na barevném kruhu */
+      avatar.classList.remove('avatar-portrait');
+      avatar.style.backgroundImage = '';
+    };
+    probe.src = portrait.src;
+  }
+  return avatar;
+}
 function heroLine(hero) {
   const wrap = node('div', 'hero-line');
-  const avatar = add(wrap, node('div', 'avatar', initials(hero.name)));
-  avatar.style.background = 'radial-gradient(circle at 30% 25%, #ffffff, ' + raceColor(state.raceId) + ' 72%)';
+  add(wrap, heroAvatar(hero));
   const body = add(wrap, node('div', 'hero-body'));
   add(body, node('strong', '', hero.name + ' · úroveň ' + hero.level));
   add(body, node('span', 'muted', GameCore.HERO_ROLES[hero.role].name + ' – ' + assignmentText(hero)));
