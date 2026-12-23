@@ -1,5 +1,5 @@
 'use strict';
-/* Stellar Command v28 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
+/* Stellar Command v29 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
 const SAVE_KEY = 'stellar_save_v27';
 const OLD_KEYS = ['stellar_save_v26', 'stellar_save_v25', 'stellar_save_v24', 'stellar_save_v23', 'stellar_save_v21', 'stellar_save_v20', 'stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
 let state = null;
@@ -7,7 +7,7 @@ let tickHandle = null;
 let saveCounter = 0;
 let lastSignature = '';
 const ui = {
-  tab: 'home', galaxy: 'Vše', buildingPlanetId: 'home',
+  tab: 'home', galaxy: 'Vše', buildingPlanetId: 'home', expandedBuilding: null, buildingSummaryOpen: false,
   colonizePlanetId: null, colonizeSourceId: 'home', settlers: 10,
   attackPlanetId: null, attackFleetId: 1, strategyId: 'envelop',
   recruitQty: { infantry: 10, universal: 2, ship: 1, capital: 1 }, deployFleetId: 1, researchBranch: 'military',
@@ -86,6 +86,11 @@ function runAction(result, success) {
 let liveUpdaters = [];
 function liveText(parent, className, getter) {
   const el = add(parent, node('p', className || '', getter()));
+  liveUpdaters.push(() => { const v = getter(); if (el.isConnected && el.textContent !== v) el.textContent = v; });
+  return el;
+}
+function liveSpan(parent, className, getter) {
+  const el = add(parent, node('span', className || '', getter()));
   liveUpdaters.push(() => { const v = getter(); if (el.isConnected && el.textContent !== v) el.textContent = v; });
   return el;
 }
@@ -1062,163 +1067,240 @@ function renderAttackPanel(parent, planet) {
   }, 'primary'));
 }
 
-function renderBuildings() {
-  const c = $('buildings-content');
-  c.replaceChildren();
-  const mine = GameCore.playerPlanets(state);
-  if (!mine.some(p => p.id === ui.buildingPlanetId)) ui.buildingPlanetId = mine[0] ? mine[0].id : 'home';
-
-  /* Přehled všech front na všech planetách najednou. */
-  const overview = card(c, 'Fronty staveb – všechny planety');
-  const storage = GameCore.storageStatus(state);
-  row(overview, 'Sklad Naquadahu', fmt(storage.naquadah.amount) + ' / ' + fmt(storage.naquadah.capacity) +
-    (storage.naquadah.almostFull ? ' ⚠ téměř plný' : ''));
-  row(overview, 'Sklad Trinia', fmt(storage.trinium.amount) + ' / ' + fmt(storage.trinium.capacity) +
-    (storage.trinium.almostFull ? ' ⚠ téměř plný' : ''));
-  if (storage.warning) add(overview, node('p', 'locked-text',
-    'Přebytek produkce nad strop skladu propadá. Postav nebo vylepši sklad (na obchodní planetě +50 %).'));
-  GameCore.allBuildQueues(state).forEach(q => {
-    const specName = q.spec ? GameCore.PLANET_SPECS[q.spec].name : 'bez specializace';
-    row(overview, q.name + ' · ' + specName,
-      'pole ' + q.fields.used + '/' + q.fields.capacity +
-      ' · energie ' + q.energy.supply + '/' + q.energy.use +
-      (q.energy.deficit ? ' ⚠ deficit' : '') +
-      ' · dnes ' + q.buildsToday + '/' + q.dailyLimit);
-    if (q.queue.length) q.queue.forEach(item => {
-      liveText(overview, 'muted', () => '  ' + (item.active ? 'Staví se: ' : 'Ve frontě: ') +
-        item.name + ' – zbývá ' + fmtTime(item.remainingSec));
-    });
-    else add(overview, node('p', 'muted', '  Žádná stavba neběží.'));
-  });
-  add(overview, button('Vylepšit vše dostupné na všech planetách', () => {
-    const r = GameCore.upgradeAllBuildings(state);
-    runAction(r, r.ok ? r.text : '');
-  }, 'primary'));
-
-  chips(c, mine.map(p => ({ label: p.name, value: p.id })), ui.buildingPlanetId,
-    id => { ui.buildingPlanetId = id; renderBuildings(); });
-  const planet = mine.find(p => p.id === ui.buildingPlanetId);
-  if (!planet) return;
-  const fields = GameCore.planetFields(planet);
-  const energy = GameCore.planetEnergy(planet);
+/* ===== v29 Stavby A+B: čipy planet, souhrn, kompaktní řádky v kategoriích ===== */
+const BUILDING_CATEGORIES = [
+  { name:'⛏ Těžba', keys:['mineNaquadah', 'mineTrinium'] },
+  { name:'⚡ Energie a sklady', keys:['powerPlant', 'zpmReactor', 'warehouse', 'housing'] },
+  { name:'🔬 Výzkum', keys:['researchLab'] },
+  { name:'⚔ Armáda', keys:['barracks', 'shipyard'] },
+  { name:'🛡 Obrana', keys:['defensePlatform'] },
+  { name:'✦ Speciální', keys:['stargate', 'shieldGenerator', 'ancientArchive'] }
+];
+const BUILDING_SHORT_EFFECT = {
+  mineNaquadah:'+2 Naq/min za úroveň', mineTrinium:'+1,2 Tri/min za úroveň',
+  powerPlant:'+20 energie za úroveň', housing:'+20 tis. obyvatel za úroveň',
+  barracks:'+40 míst pro pěchotu', shipyard:'+15 míst pro lodě',
+  researchLab:'věda a 10 vědců za úroveň', stargate:'+10 % produkce planety',
+  zpmReactor:'+60 energie, +5 % produkce', warehouse:'+4 000 Naq / +2 500 Tri skladu',
+  shieldGenerator:'obrana Atlantis +150', ancientArchive:'věda +12 % za úroveň',
+  defensePlatform:'obrana planety +120'
+};
+function shortBlockReason(reason) {
+  if (!reason) return '';
+  const r = reason.toLowerCase();
+  if (r.includes('maxim') || r.includes('nejvyšší')) return 'Maximum';
+  if (r.includes('atlantis')) return 'Jen Atlantis';
+  if (r.includes('surovin') || r.includes('naquadah') || r.includes('trini')) return 'Chybí suroviny';
+  if (r.includes('pole') || r.includes('plná') || r.includes('limit polí')) return 'Plná planeta';
+  if (r.includes('denní') || r.includes('dnes')) return 'Denní limit';
+  if (r.includes('front')) return 'Fronta plná';
+  if (r.includes('výzkum') || r.includes('odemk') || r.includes('vyžaduje')) return 'Zamčeno';
+  return 'Nelze stavět';
+}
+function buildingQueueStatus(planetId, key) {
+  const planet = state.planets.find(p => p.id === planetId);
+  if (!planet) return '';
+  const idx = planet.buildQueue.findIndex(q => q.building === key);
+  if (idx < 0) return '';
+  const item = planet.buildQueue[idx];
+  return (idx === 0 ? 'Staví se' : 'Ve frontě (' + (idx + 1) + '.)') + ' · zbývá ' + fmtTime(item.remainingSec);
+}
+function renderBuildingDetail(parent, planet, key) {
+  const def = GameCore.BUILDINGS[key];
+  const level = planet.buildings[key] || 0;
+  const preview = GameCore.buildingUpgradePreview(state, planet.id, key);
+  const detail = add(parent, node('div', 'building-detail'));
+  add(detail, node('p', 'muted', def.desc));
   const breakdown = GameCore.planetProductionBreakdown(state, planet.id);
-  const head = card(c, planet.name + (planet.spec ? ' · ' + GameCore.PLANET_SPECS[planet.spec].name : ' · bez specializace'));
-  row(head, 'Obyvatelé', fmt1(planet.population) + ' / ' + fmt(GameCore.housingCapacity(state, planet)) + ' tis.');
-  row(head, 'Pole pro budovy', fields.used + ' / ' + fields.capacity + ' (volných ' + fields.free + ')' +
-    (fields.overLimit ? ' – přes limit, další stavby až po zbourání nebo růstu obyvatel' : ''));
-  row(head, 'Energie planety', 'dodávka ' + energy.supply + ' / spotřeba ' + energy.use +
-    (energy.deficit ? ' ⚠ deficit, produkce ×' + fmt1(energy.factor) : ' (přebytek ' + energy.balance + ')'));
-  row(head, 'Produkce planety', '+' + fmt1(breakdown.naquadah) + ' Naq/min · +' + fmt1(breakdown.trinium) + ' Tri/min');
   const f = breakdown.factors;
-  add(head, node('p', 'muted', 'Rozpad produkce: základ ' + fmt1(f.baseNaquadah) + ' Naq / ' + fmt1(f.baseTrinium) +
-    ' Tri · brána ×' + fmt1(f.gate) + ' · bonus planety ×' + fmt1(f.planetBonus) +
+  add(detail, node('p', 'muted', 'Produkce planety +' + fmt1(breakdown.naquadah) + ' Naq/min · +' +
+    fmt1(breakdown.trinium) + ' Tri/min. Rozpad: základ ' + fmt1(f.baseNaquadah) + ' Naq / ' +
+    fmt1(f.baseTrinium) + ' Tri · brána ×' + fmt1(f.gate) + ' · bonus planety ×' + fmt1(f.planetBonus) +
     ' · hrdina ×' + fmt1(f.hero) + ' · specializace ×' + fmt1(f.specialization) +
     ' · energie ×' + fmt1(f.energy) + ' · rasa ×' + fmt1(f.race) +
     ' · výzkum ×' + fmt1(f.research) + ' · doktrína ×' + fmt1(f.doctrine) +
     ' · morálka ×' + fmt1(f.morale) + '.'));
-  if (planet.buildQueue.length) {
-    planet.buildQueue.forEach((item, i) => {
-      liveText(head, '', () => (i === 0 ? 'Staví se: ' : 'Ve frontě: ') +
-        GameCore.BUILDINGS[item.building].name + ' – zbývá ' + fmtTime(item.remainingSec));
-      liveProgress(head, () => 1 - item.remainingSec / Math.max(1, item.totalSec));
-    });
-  } else add(head, node('p', 'muted', 'Žádná stavba neběží.'));
-
-  /* Specializace planety: první volba zdarma, změna za suroviny a cooldown. */
-  const specCard = card(c, 'Specializace planety – ' + planet.name);
-  add(specCard, node('p', 'muted', 'První volba je zdarma. Změna stojí ' + GameCore.SPEC_CHANGE_COST.naquadah +
-    ' Naq a ' + GameCore.SPEC_CHANGE_COST.trinium + ' Tri a má cooldown ' +
-    fmtTime(GameCore.SPEC_COOLDOWN_SEC) + '.'));
-  if (planet.specCooldownSec > 0)
-    liveText(specCard, 'muted', () => 'Další změna specializace za ' + fmtTime(planet.specCooldownSec) + '.');
-  GameCore.PLANET_SPEC_KEYS.forEach(specId => {
-    const def = GameCore.PLANET_SPECS[specId];
-    const line = add(specCard, node('div', 'row'));
-    add(line, node('span', '', def.name + (planet.spec === specId ? ' · aktivní' : '') +
-      ' – ' + def.desc + ' Postih: ' + def.penalty));
-    const b = button(planet.spec === specId ? 'Aktivní' : 'Zvolit', () => {
-      runAction(GameCore.setPlanetSpecialization(state, planet.id, specId),
-        'Planeta ' + planet.name + ' je nyní ' + def.name.toLowerCase() + '.');
-    }, planet.spec === specId ? '' : 'primary');
-    b.disabled = planet.spec === specId || planet.specCooldownSec > 0;
-    add(line, b);
-  });
-
-  /* Šablony a hromadné vylepšení pro tuto planetu. */
-  const templateCard = card(c, 'Šablony a hromadné vylepšení');
-  add(templateCard, node('p', 'muted', 'Šablona zařadí doporučené budovy podle polí, energie a surovin ' +
-    '(max 3 ve frontě, denní limit platí).'));
-  Object.keys(GameCore.BUILD_TEMPLATES).forEach(templateId => {
-    add(templateCard, button('Šablona: ' + GameCore.BUILD_TEMPLATES[templateId].name, () => {
-      const r = GameCore.applyBuildingTemplate(state, planet.id, templateId);
-      runAction(r, r.ok ? r.text : '');
-    }, 'primary'));
-  });
-  add(templateCard, button('Vylepšit vše dostupné na této planetě', () => {
-    const r = GameCore.upgradeAllBuildings(state, planet.id);
-    runAction(r, r.ok ? r.text : '');
-  }, 'primary'));
-
-  const grid = add(c, node('div', 'grid'));
-  GameCore.BUILDING_KEYS.forEach(key => {
-    const def = GameCore.BUILDINGS[key];
-    const level = planet.buildings[key] || 0;
-    const preview = GameCore.buildingUpgradePreview(state, planet.id, key);
-    const tile = add(grid, node('div', 'tile building-tile'));
-    add(tile, svgIcon(key, 'tile-icon'));
-    add(tile, node('strong', '', def.name + ' · úroveň ' + level +
-      (def.maxLevel ? ' / ' + def.maxLevel : '')));
-    add(tile, node('span', 'muted', def.desc));
-    add(tile, node('p', '', 'Další úroveň: ' + preview.effect));
-    add(tile, node('p', '', 'Cena: ' + fmt(preview.cost.naquadah) + ' Naq / ' + fmt(preview.cost.trinium) +
-      ' Tri · ' + fmtTime(preview.cost.timeSec) + ' · pole ' + preview.fields +
-      (def.energySupply ? ' · energie +' + def.energySupply : ' · spotřeba energie ' + (def.energyUse || 0))));
-    if (preview.blockedReason) add(tile, node('p', 'locked-text', preview.blockedReason));
-    const b = button(level === 0 ? 'Postavit' : 'Vylepšit', () => {
-      runAction(GameCore.startBuilding(state, planet.id, key),
-        'Stavba zahájena: ' + def.name + ' na planetě ' + planet.name + '.');
-    }, 'primary');
-    b.disabled = !!preview.blockedReason;
-    add(tile, b);
-    if (level >= 1) {
-      add(tile, button('Zbourat úroveň', () => {
-        if (!window.confirm('Zbourat ' + def.name + ' na planetě ' + planet.name +
-            ' z úrovně ' + level + ' na ' + (level - 1) +
-            '? Uvolní se ' + preview.fields + ' pole a vrátí se část surovin.')) return;
-        const r = GameCore.demolishBuilding(state, planet.id, key);
-        runAction(r, r.ok ? def.name + ' zbourána na úroveň ' + r.level +
-          ', vráceno ' + r.added.naquadah + ' Naq a ' + r.added.trinium + ' Tri.' : '');
-      }));
-    }
-  });
-
-  if ((planet.buildings.researchLab || 0) >= 1) {
-    const labCard = card(c, 'Specializace laboratoře – ' + planet.name);
-    add(labCard, node('p', 'muted', 'Zaměření laboratoře zrychlí danou větev výzkumu (až +35 % podle úrovní ' +
-      'specializovaných laboratoří). Změna má cooldown 30 min.'));
-    row(labCard, 'Aktuální zaměření', planet.labSpec ? GameCore.TECH_BRANCHES[planet.labSpec].name : 'žádné');
+  row(detail, 'Další úroveň', preview.effect);
+  row(detail, 'Cena a čas', fmt(preview.cost.naquadah) + ' Naq / ' + fmt(preview.cost.trinium) +
+    ' Tri · ' + fmtTime(preview.cost.timeSec));
+  row(detail, 'Pole a energie', 'pole ' + preview.fields +
+    (def.energySupply ? ' · energie +' + def.energySupply : ' · spotřeba energie ' + (def.energyUse || 0)));
+  if (preview.blockedReason) add(detail, node('p', 'locked-text', preview.blockedReason));
+  if (key === 'researchLab' && level >= 1) {
+    add(detail, node('p', 'muted', 'Zaměření laboratoře zrychlí danou větev výzkumu (až +35 %). ' +
+      'Aktuální: ' + (planet.labSpec ? GameCore.TECH_BRANCHES[planet.labSpec].name : 'žádné') +
+      '. Změna má cooldown 30 min.'));
     if (planet.labSpecCooldownSec > 0)
-      liveText(labCard, 'muted', () => 'Další změna za ' + fmtTime(planet.labSpecCooldownSec) + '.');
-    chips(labCard, [
-      { label: 'Žádné', value: '' },
-      { label: 'Vojenská', value: 'military' },
-      { label: 'Ekonomická', value: 'economy' },
-      { label: 'Průzkumná', value: 'exploration' }
+      liveText(detail, 'muted', () => 'Další změna zaměření za ' + fmtTime(planet.labSpecCooldownSec) + '.');
+    chips(detail, [
+      { label:'Žádné', value:'' }, { label:'Vojenská', value:'military' },
+      { label:'Ekonomická', value:'economy' }, { label:'Průzkumná', value:'exploration' }
     ], planet.labSpec || '', branch => {
       const r = GameCore.setLabSpecialization(state, planet.id, branch || null);
       runAction(r, 'Laboratoř na planetě ' + planet.name + ' je zaměřená: ' +
         (branch ? GameCore.TECH_BRANCHES[branch].name : 'žádné') + '.');
     });
   }
-  const researchLink = card(c, 'Výzkum');
-  row(researchLink, 'Věda', fmt1(GameCore.sciencePerMinute(state)) + ' / min · laboratoře úroveň ' + GameCore.labLevels(state));
-  row(researchLink, 'Vědci', GameCore.scientistAssigned(state) + ' / ' + GameCore.scientistTotal(state) + ' přiřazeno');
-  if (state.researchQueue && state.researchQueue.length) {
-    const active = state.researchQueue[0];
-    liveText(researchLink, '', () => 'Probíhá: ' + GameCore.TECH_BY_ID[active.techId].name +
-      ' – zbývá ' + fmtTime(active.remainingSec));
-  } else add(researchLink, node('p', 'muted', 'Žádný výzkum neběží.'));
-  add(researchLink, button('Otevřít strom výzkumu', () => switchTab('research'), 'primary'));
+  if (level >= 1) {
+    add(detail, button('Zbourat úroveň ' + level, () => {
+      if (!window.confirm('Zbourat ' + def.name + ' na planetě ' + planet.name +
+          ' z úrovně ' + level + ' na ' + (level - 1) +
+          '? Uvolní se ' + preview.fields + ' pole a vrátí se část surovin.')) return;
+      const r = GameCore.demolishBuilding(state, planet.id, key);
+      runAction(r, r.ok ? def.name + ' zbourána na úroveň ' + r.level +
+        ', vráceno ' + r.added.naquadah + ' Naq a ' + r.added.trinium + ' Tri.' : '');
+    }, 'danger-btn building-demolish'));
+  }
+}
+function renderBuildings() {
+  const c = $('buildings-content');
+  c.replaceChildren();
+  const mine = GameCore.playerPlanets(state);
+  if (!mine.some(p => p.id === ui.buildingPlanetId)) ui.buildingPlanetId = mine[0] ? mine[0].id : 'home';
+  chips(c, mine.map(p => ({ label:p.name, value:p.id })), ui.buildingPlanetId,
+    id => { ui.buildingPlanetId = id; renderBuildings(); });
+  const planet = mine.find(p => p.id === ui.buildingPlanetId);
+  if (!planet) return;
+  const fields = GameCore.planetFields(planet);
+  const energy = GameCore.planetEnergy(planet);
+  const storage = GameCore.storageStatus(state);
+  const specName = planet.spec ? GameCore.PLANET_SPECS[planet.spec].name : 'bez specializace';
+
+  /* Jeden souhrn vybrané planety; specializace a rozpad až po rozbalení. */
+  const summary = card(c, planet.name);
+  const stats = add(summary, node('div', 'building-summary-stats'));
+  const stat = (label, value) => {
+    const cell = add(stats, node('div', 'building-stat'));
+    add(cell, node('span', '', label));
+    add(cell, node('strong', '', value));
+  };
+  stat('Pole', fields.used + '/' + fields.capacity);
+  stat('Energie', (energy.balance >= 0 ? '+' : '') + energy.balance +
+    ' (' + energy.supply + '/' + energy.use + ')' + (energy.deficit ? ' ⚠' : ''));
+  stat('Specializace', specName);
+  stat('Sklad Naq', fmt(storage.naquadah.amount) + '/' + fmt(storage.naquadah.capacity) +
+    (storage.naquadah.almostFull ? ' ⚠' : ''));
+  stat('Sklad Tri', fmt(storage.trinium.amount) + '/' + fmt(storage.trinium.capacity) +
+    (storage.trinium.almostFull ? ' ⚠' : ''));
+  stat('Obyvatelé', fmt1(planet.population) + '/' + fmt(GameCore.housingCapacity(state, planet)) + ' tis.');
+  if (planet.buildQueue.length) {
+    planet.buildQueue.forEach((item, i) => {
+      liveText(summary, 'building-queue-line', () => (i === 0 ? 'Staví se: ' : 'Ve frontě: ') +
+        GameCore.BUILDINGS[item.building].name + ' · zbývá ' + fmtTime(item.remainingSec));
+      if (i === 0) liveProgress(summary, () => 1 - item.remainingSec / Math.max(1, item.totalSec));
+    });
+  } else add(summary, node('p', 'muted', 'Žádná stavba neběží.'));
+  if (fields.overLimit) add(summary, node('p', 'locked-text',
+    'Planeta je přes limit polí – další stavby až po zbourání nebo růstu obyvatel.'));
+  if (energy.deficit) add(summary, node('p', 'locked-text',
+    '⚠ Deficit energie: produkce planety ×' + fmt1(energy.factor) + '. Postav elektrárnu.'));
+  if (storage.warning) add(summary, node('p', 'locked-text',
+    '⚠ Sklad je téměř plný – přebytek produkce propadá. Postav nebo vylepši sklad.'));
+  const toggle = button(ui.buildingSummaryOpen ? 'Skrýt specializaci a detail' : 'Specializace a detail planety',
+    () => { ui.buildingSummaryOpen = !ui.buildingSummaryOpen; renderBuildings(); }, 'building-toggle');
+  toggle.setAttribute('aria-expanded', ui.buildingSummaryOpen ? 'true' : 'false');
+  add(summary, toggle);
+  if (ui.buildingSummaryOpen) {
+    const breakdown = GameCore.planetProductionBreakdown(state, planet.id);
+    const f = breakdown.factors;
+    add(summary, node('p', 'muted', 'Produkce +' + fmt1(breakdown.naquadah) + ' Naq/min · +' +
+      fmt1(breakdown.trinium) + ' Tri/min. Rozpad: základ ' + fmt1(f.baseNaquadah) + ' Naq / ' +
+      fmt1(f.baseTrinium) + ' Tri · brána ×' + fmt1(f.gate) + ' · bonus planety ×' + fmt1(f.planetBonus) +
+      ' · hrdina ×' + fmt1(f.hero) + ' · specializace ×' + fmt1(f.specialization) +
+      ' · energie ×' + fmt1(f.energy) + ' · rasa ×' + fmt1(f.race) +
+      ' · výzkum ×' + fmt1(f.research) + ' · doktrína ×' + fmt1(f.doctrine) +
+      ' · morálka ×' + fmt1(f.morale) + '.'));
+    add(summary, node('p', 'muted', 'První volba specializace je zdarma. Změna stojí ' +
+      GameCore.SPEC_CHANGE_COST.naquadah + ' Naq a ' + GameCore.SPEC_CHANGE_COST.trinium +
+      ' Tri, cooldown ' + fmtTime(GameCore.SPEC_COOLDOWN_SEC) + '.'));
+    if (planet.specCooldownSec > 0)
+      liveText(summary, 'muted', () => 'Další změna specializace za ' + fmtTime(planet.specCooldownSec) + '.');
+    GameCore.PLANET_SPEC_KEYS.forEach(specId => {
+      const def = GameCore.PLANET_SPECS[specId];
+      const line = add(summary, node('div', 'spec-row'));
+      const text = add(line, node('span', 'spec-text'));
+      add(text, node('strong', '', def.name + (planet.spec === specId ? ' · aktivní' : '')));
+      add(text, node('span', 'muted', def.desc + ' Postih: ' + def.penalty));
+      const b = button(planet.spec === specId ? 'Aktivní' : 'Zvolit', () => {
+        runAction(GameCore.setPlanetSpecialization(state, planet.id, specId),
+          'Planeta ' + planet.name + ' je nyní ' + def.name.toLowerCase() + '.');
+      }, planet.spec === specId ? 'spec-btn' : 'primary spec-btn');
+      b.disabled = planet.spec === specId || planet.specCooldownSec > 0;
+      add(line, b);
+    });
+  }
+
+  /* Kompaktní řádky budov v kategoriích; detail po ťuknutí na řádek. */
+  BUILDING_CATEGORIES.forEach(category => {
+    const keys = category.keys.filter(k => GameCore.BUILDINGS[k]);
+    if (!keys.length) return;
+    const section = card(c, category.name);
+    section.classList.add('building-category');
+    keys.forEach(key => {
+      const def = GameCore.BUILDINGS[key];
+      const level = planet.buildings[key] || 0;
+      const preview = GameCore.buildingUpgradePreview(state, planet.id, key);
+      const expanded = ui.expandedBuilding === key;
+      const wrap = add(section, node('div', 'building-item' + (expanded ? ' expanded' : '')));
+      const line = add(wrap, node('div', 'building-row'));
+      const main = button('', () => {
+        ui.expandedBuilding = expanded ? null : key;
+        renderBuildings();
+      }, 'building-main');
+      main.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      add(main, svgIcon(key, 'building-icon'));
+      const text = add(main, node('span', 'building-text'));
+      add(text, node('strong', '', def.name + ' · lvl ' + level + (def.maxLevel ? '/' + def.maxLevel : '')));
+      add(text, node('span', 'muted', BUILDING_SHORT_EFFECT[key] || def.desc));
+      const status = liveSpan(text, 'building-status', () => buildingQueueStatus(planet.id, key));
+      status.hidden = !buildingQueueStatus(planet.id, key);
+      add(text, node('span', 'building-chevron', expanded ? '▴ detail' : '▾ detail'));
+      add(line, main);
+      const label = preview.blockedReason ? shortBlockReason(preview.blockedReason)
+        : (level === 0 ? 'Postavit' : '↑ Vylepšit') + ' · ' + fmt(preview.cost.naquadah) +
+          ' Naq / ' + fmt(preview.cost.trinium) + ' Tri';
+      const up = button(label, () => {
+        runAction(GameCore.startBuilding(state, planet.id, key),
+          'Stavba zahájena: ' + def.name + ' na planetě ' + planet.name + '.');
+      }, 'primary building-upgrade');
+      up.disabled = !!preview.blockedReason;
+      if (preview.blockedReason) up.title = preview.blockedReason;
+      add(line, up);
+      if (expanded) renderBuildingDetail(wrap, planet, key);
+    });
+  });
+
+  /* Dole: fronty všech planet, šablony a hromadné vylepšení. */
+  const overview = card(c, 'Fronty staveb – všechny planety');
+  GameCore.allBuildQueues(state).forEach(q => {
+    const line = add(overview, node('div', 'queue-overview-row'));
+    add(line, node('strong', '', q.name));
+    if (q.queue.length) {
+      const span = add(line, node('span', 'muted', ''));
+      q.queue.forEach((item, i) => {
+        liveSpan(span, 'queue-overview-item', () => (i === 0 ? 'Staví se ' : 've frontě ') +
+          item.name + ' · ' + fmtTime(item.remainingSec));
+      });
+    } else add(line, node('span', 'muted', 'nic neběží'));
+  });
+  const tools = card(c, 'Šablony a hromadné vylepšení');
+  add(tools, node('p', 'muted', 'Šablona zařadí doporučené budovy na planetě ' + planet.name +
+    ' podle polí, energie a surovin (max 3 ve frontě, denní limit platí).'));
+  const toolBtns = add(tools, node('div', 'btn-row'));
+  Object.keys(GameCore.BUILD_TEMPLATES).forEach(templateId => {
+    add(toolBtns, button('Šablona: ' + GameCore.BUILD_TEMPLATES[templateId].name, () => {
+      const r = GameCore.applyBuildingTemplate(state, planet.id, templateId);
+      runAction(r, r.ok ? r.text : '');
+    }));
+  });
+  add(tools, button('Vylepšit vše dostupné na této planetě', () => {
+    const r = GameCore.upgradeAllBuildings(state, planet.id);
+    runAction(r, r.ok ? r.text : '');
+  }, 'primary'));
+  add(tools, button('Vylepšit vše dostupné na všech planetách', () => {
+    const r = GameCore.upgradeAllBuildings(state);
+    runAction(r, r.ok ? r.text : '');
+  }));
 }
 
 function techStatusLabel(status) {
