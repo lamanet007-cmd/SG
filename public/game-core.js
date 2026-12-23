@@ -1,5 +1,5 @@
 'use strict';
-/* Stellar Command v30 – čisté herní jádro (prohlížeč i Node testy).
+/* Stellar Command v31 – čisté herní jádro (prohlížeč i Node testy).
    AI běží offline v prohlížeči, žádný server ani placené API. */
 (function (root, factory) {
   const api = factory();
@@ -7,7 +7,7 @@
   if (root) root.GameCore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
 
-  const VERSION = 'v30';
+  const VERSION = 'v31';
   const UNIT_KEYS = ['infantry', 'universal', 'ship', 'capital'];
   const BUILDING_KEYS = ['mineNaquadah', 'mineTrinium', 'powerPlant', 'housing', 'barracks', 'shipyard', 'researchLab', 'stargate', 'zpmReactor', 'warehouse', 'shieldGenerator', 'ancientArchive', 'defensePlatform'];
   const LEGACY_RESEARCH_KEYS = ['weapons', 'shields', 'hyperdrive', 'urbanization', 'mining'];
@@ -2492,7 +2492,7 @@
     if (state.pendingSecession && state.pendingSecession.planetId === planet.id) state.pendingSecession = null;
     const text = 'Vznikla nová rasa: ' + def.name + ' (' + def.originLabel + ', domov ' + planet.name +
       '). Řídí ji AI jako ostatní rasy – najdeš ji v diplomacii a žebříčku. ' +
-      'Můžeš ji podpořit, nebo potlačit v AI → Diplomacie.';
+      'Můžeš ji podpořit, nebo potlačit v AI → Rasy.';
     pushMessage(state, def.id, 'Nová rasa: ' + def.name, text, 'event');
     pushMissionHistory(state, { type:'new-race', title:'Nová rasa – ' + def.name, text, planetId:planet.id });
     if (events) events.push(text);
@@ -3018,7 +3018,7 @@
   function normalizeState(config, saved, nowMs) {
     const now = nowMs || Date.now();
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return createInitialState(config, now);
-    if (![VERSION, 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'].includes(saved.version)) return migrateOldSave(config, saved, now);
+    if (![VERSION, 'v30', 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'].includes(saved.version)) return migrateOldSave(config, saved, now);
     const fromV20 = saved.version === 'v20';
     const state = createInitialState(config, now);
     state.raceId = raceById(saved.raceId) ? saved.raceId : null;

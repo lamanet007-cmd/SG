@@ -1,8 +1,9 @@
 'use strict';
-/* Stellar Command v30 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
-const SAVE_KEY = 'stellar_save_v30';
+/* Stellar Command v31 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
+const SAVE_KEY = 'stellar_save_v31';
+const V30_KEY = 'stellar_save_v30';
 const V27_KEY = 'stellar_save_v27';
-const OLD_KEYS = [V27_KEY, 'stellar_save_v26', 'stellar_save_v25', 'stellar_save_v24', 'stellar_save_v23', 'stellar_save_v21', 'stellar_save_v20', 'stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
+const OLD_KEYS = [V30_KEY, V27_KEY, 'stellar_save_v26', 'stellar_save_v25', 'stellar_save_v24', 'stellar_save_v23', 'stellar_save_v21', 'stellar_save_v20', 'stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
 let state = null;
 let tickHandle = null;
 let saveCounter = 0;
@@ -12,7 +13,7 @@ const ui = {
   colonizePlanetId: null, colonizeSourceId: 'home', settlers: 10,
   attackPlanetId: null, attackFleetId: 1, strategyId: 'envelop',
   recruitQty: { infantry: 10, universal: 2, ship: 1, capital: 1 }, deployFleetId: 1, researchBranch: 'military',
-  aiTab: 'diplomacy', rankingSort: 'score', marketResource: 'trinium', marketQty: 200, buyUnitQty: 5, selectedPlanetId: null,
+  aiTab: 'races', expandedRaceId: null, statsOpen: false, rankingSort: 'score', marketResource: 'trinium', marketQty: 200, buyUnitQty: 5, selectedPlanetId: null,
   armyTab: 'units', expeditionShips: 2, expeditionHeroId: '', reinforceFleetId: 1, reinforceTargetId: null,
   researchTab: 'tree', projectInvest: 5,
   shieldEnergy: 40, droneQty: 10, icarusChargeQty: 100, destinySupplyQty: 1
@@ -695,7 +696,7 @@ function renderHome() {
       row(nr, r.name, r.originLabel + ' · domov ' + r.home +
         (faction ? ' · ' + GameCore.DIPLOMACY_STATES[faction.status] + ', vztah ' + faction.relation : ''));
     });
-    add(nr, button('Diplomacie a žebříček', () => { ui.aiTab = 'diplomacy'; switchTab('ai'); }, 'primary'));
+    add(nr, button('Rasy a žebříček', () => { ui.aiTab = 'races'; ui.expandedRaceId = state.newRaces[0] ? state.newRaces[0].id : null; switchTab('ai'); }, 'primary'));
   }
   renderCampaignHome(c);
   if (state.missions && state.missions.length) {
@@ -764,6 +765,7 @@ function renderHome() {
     const active = state.unitQueue[0];
     liveText(queues, '', () => 'Výroba: ' + active.amount + '× ' + GameCore.unitName(state, active.unit) + ', zbývá ' + fmtTime(active.remainingSec));
   }
+  renderStatsHome(c);
   renderSettingsHome(c);
   const logs = card(c, 'Bojová hlášení');
   if (!state.battleLogs.length) add(logs, node('p', 'muted', 'Zatím žádná bojová hlášení.'));
@@ -1643,7 +1645,7 @@ function renderMissions(c) {
         (GameCore.radarPowerKnown(state) ? 'síla ~' + atk.power : 'síla neznámá – senzory lvl 2') +
         '), přílet za ' + fmtTime(atk.remainingSec) +
         '. Tvá obrana: ' + fmt(GameCore.defensePower(state, planet)) +
-        '. Pošli posilu níže, nebo vyjednávej v AI → Diplomacie.');
+        '. Pošli posilu níže, nebo vyjednávej v AI → Rasy.');
     });
   }
   const active = card(c, 'Aktivní mise');
@@ -1902,52 +1904,153 @@ function renderHeroes() {
 }
 
 function relationClass(relation) { return relation >= 25 ? 'rel-good' : relation <= -25 ? 'rel-bad' : 'rel-mid'; }
+function pendingOffers() {
+  return state.messages.filter(msg => msg.offer && msg.status === 'pending');
+}
+function openAiSubtab(tab, raceId) {
+  ui.aiTab = tab;
+  if (raceId) ui.expandedRaceId = raceId;
+  if (ui.tab === 'ai') renderAi();
+  else switchTab('ai');
+}
+function renderAiSummary(c) {
+  const ranking = GameCore.raceRanking(state, 'score');
+  const wars = state.aiFactions.filter(f => f.status === 'war').length;
+  const pacts = state.aiFactions.filter(f =>
+    ['nonaggression', 'trade', 'alliance'].includes(f.status)).length;
+  const offers = pendingOffers();
+  const summary = card(c, 'Přehled AI');
+  const stats = add(summary, node('div', 'ai-summary-stats'));
+  [['Tvé pořadí', ranking.playerRank + ' z ' + ranking.total],
+   ['Války', String(wars)],
+   ['Pakty a aliance', String(pacts)],
+   ['Nové zprávy', String(offers.length)]].forEach(item => {
+    const stat = add(stats, node('div', 'building-stat'));
+    add(stat, node('span', '', item[0]));
+    add(stat, node('strong', '', item[1]));
+  });
+
+  const attention = [];
+  state.pendingAttacks.forEach(atk => {
+    const race = GameCore.raceById(atk.raceId);
+    const planet = state.planets.find(p => p.id === atk.planetId);
+    attention.push({
+      label: '⚠ ' + (race ? race.name : 'AI rasa') + ' míří na ' + (planet ? planet.name : 'tvou planetu'),
+      detail: () => 'Přílet za ' + fmtTime(Math.max(0, atk.remainingSec || 0)) + ' · obrana ' +
+        fmt(GameCore.defensePower(state, planet)),
+      action: () => { ui.armyTab = 'missions'; switchTab('army'); }
+    });
+  });
+  offers.slice(0, 3).forEach(msg => {
+    attention.push({
+      label: '✉ ' + msg.title,
+      detail: 'Čeká na přijetí, smlouvání nebo odmítnutí.',
+      action: () => openAiSubtab('messages')
+    });
+  });
+  if (state.pendingSecession) {
+    const planet = state.planets.find(p => p.id === state.pendingSecession.planetId);
+    attention.push({
+      label: '⚠ Kolonie ' + (planet ? planet.name : '') + ' hrozí odtržením',
+      detail: () => 'Rozhodni do ' + fmtTime(state.pendingSecession ? state.pendingSecession.remainingSec : 0) + ' na Domů.',
+      action: () => switchTab('home')
+    });
+  }
+  if (GameCore.pendingEvent(state)) {
+    attention.push({
+      label: '⚠ Událost čeká na rozhodnutí',
+      detail: GameCore.pendingEvent(state).title,
+      action: () => switchTab('home')
+    });
+  }
+  const campaign = GameCore.campaignStatus(state);
+  if (campaign.pendingChoice) {
+    attention.push({
+      label: '⚠ Kampaň čeká na rozhodnutí',
+      detail: campaign.pendingChoice.title || 'Morální volba v kampani.',
+      action: () => switchTab('campaign')
+    });
+  }
+  if (state.newRaces && state.newRaces.length) {
+    const latest = state.newRaces[state.newRaces.length - 1];
+    attention.push({
+      label: '✦ Nová rasa: ' + latest.name,
+      detail: latest.originLabel + ' · domov ' + latest.home,
+      action: () => openAiSubtab('races', latest.id)
+    });
+  }
+
+  add(summary, node('h4', 'ai-attention-title', 'Potřebuje pozornost'));
+  if (!attention.length) {
+    add(summary, node('p', 'muted', 'Nic nehrozí a žádné nabídky ani rozhodnutí nečekají.'));
+    return;
+  }
+  attention.slice(0, 6).forEach(item => {
+    const line = button('', item.action, 'attention-line');
+    const text = add(line, node('span', 'attention-text'));
+    add(text, node('strong', '', item.label));
+    if (typeof item.detail === 'function') liveSpan(text, 'muted', item.detail);
+    else add(text, node('span', 'muted', item.detail));
+    add(line, node('span', 'attention-chevron', '›'));
+    add(summary, line);
+  });
+  if (attention.length > 6)
+    add(summary, node('p', 'muted', 'A dalších ' + (attention.length - 6) + ' upozornění v podzáložkách níže.'));
+}
 function renderAi() {
   const c = $('ai-content');
   c.replaceChildren();
-  chips(c, [
-    { label: 'Diplomacie', value: 'diplomacy' },
+  if (!['races', 'trade', 'messages', 'ranking'].includes(ui.aiTab)) ui.aiTab = 'races';
+  renderAiSummary(c);
+  const subtabs = chips(c, [
+    { label: 'Rasy', value: 'races' },
     { label: 'Obchod', value: 'trade' },
-    { label: 'Žebříček', value: 'ranking' },
-    { label: 'Zprávy', value: 'messages' },
-    { label: 'Statistiky', value: 'stats' }
+    { label: 'Zprávy' + (pendingOffers().length ? ' (' + pendingOffers().length + ')' : ''), value: 'messages' },
+    { label: 'Žebříček', value: 'ranking' }
   ], ui.aiTab, tab => { ui.aiTab = tab; renderAi(); });
+  subtabs.classList.add('ai-subtabs');
   if (ui.aiTab === 'trade') renderTrade(c);
   else if (ui.aiTab === 'ranking') renderRanking(c);
   else if (ui.aiTab === 'messages') renderMessages(c);
-  else if (ui.aiTab === 'stats') renderStats(c);
-  else renderDiplomacy(c);
+  else renderRaces(c);
 }
 
 function renderRanking(c) {
   const head = card(c, 'Žebříček ras');
-  add(head, node('p', 'muted', 'Všech ras (16 původních + nově vzniklé) podle celkového skóre z planet a obyvatel, armády, ' +
-    'výzkumu a ekonomiky. Šipka ukazuje změnu pořadí od minulého snapshotu.'));
-  chips(head, Object.keys(GameCore.RANKING_SORTS).map(k => ({
+  add(head, node('p', 'muted', 'Skóre z planet a obyvatel, armády, výzkumu a ekonomiky. Šipka je změna pořadí od minulého snapshotu.'));
+  const sortChips = chips(head, Object.keys(GameCore.RANKING_SORTS).map(k => ({
     label: GameCore.RANKING_SORTS[k], value: k
   })), ui.rankingSort, sort => { ui.rankingSort = sort; renderAi(); });
+  sortChips.classList.add('ranking-sort-chips');
   const ranking = GameCore.raceRanking(state, ui.rankingSort);
   row(head, 'Tvoje pořadí', ranking.playerRank + ' z ' + ranking.total);
   row(head, 'Vede', ranking.leader ? ranking.leader.name : '—');
   ranking.rows.forEach(r => {
-    const line = add(head, node('div', 'row ranking-row' + (r.isPlayer ? ' selected-card' : '')));
-    const trend = r.trend > 0 ? ' ▲' + r.trend : r.trend < 0 ? ' ▼' + Math.abs(r.trend) : ' –';
-    add(line, node('span', '', r.rank + '. ' + r.name + (r.isPlayer ? ' (ty)' : '') + trend));
-    add(line, node('strong', '', fmt(r.score) + ' b.'));
-    add(head, node('p', 'muted', '  planety ' + r.planets + ' · obyvatelé ' + fmt(r.population) +
+    const item = add(head, node('div', 'ranking-item' + (r.isPlayer ? ' selected-card' : '')));
+    const line = add(item, node('div', 'ranking-line'));
+    const dot = add(line, node('span', 'race-dot'));
+    dot.style.background = raceColor(r.raceId);
+    const trend = r.trend > 0 ? ' ▲' + r.trend : r.trend < 0 ? ' ▼' + Math.abs(r.trend) : '';
+    add(line, node('span', 'ranking-name', r.rank + '. ' + r.name + (r.isPlayer ? ' (ty)' : '') + trend));
+    add(line, node('strong', 'ranking-score', fmt(r.score) + ' b.'));
+    add(item, node('p', 'muted ranking-detail', 'planety ' + r.planets + ' · obyvatelé ' + fmt(r.population) +
       ' tis. · armáda ' + fmt(r.army) + ' · výzkum ' + r.research +
       ' · ekonomika ' + fmt(r.economy) +
       (ui.rankingSort !== 'score' ? ' · celkové pořadí ' + r.scoreRank + '.' : '')));
   });
 }
 
-
-function renderStats(c) {
+function renderStatsHome(parent) {
   const stats = GameCore.statistics(state);
-  const head = card(c, 'Statistiky impéria');
-  row(head, 'Hegemonie', stats.hegemony + ' % (' + stats.planets + ' planet)');
-  row(head, 'Pořadí v žebříčku', stats.rank + ' z ' + stats.races);
+  const head = card(parent, 'Statistiky a úspěchy');
+  row(head, 'Hegemonie a pořadí', stats.hegemony + ' % · ' + stats.rank + ' z ' + stats.races);
   row(head, 'Bitvy', stats.battlesWon + ' výher / ' + stats.battlesLost + ' proher');
+  row(head, 'Úspěchy', stats.achievements + ' / ' + GameCore.ACHIEVEMENTS.length);
+  const toggle = button(ui.statsOpen ? 'Skrýt detail statistik' : 'Zobrazit detail statistik a úspěchů',
+    () => { ui.statsOpen = !ui.statsOpen; renderHome(); }, 'building-toggle');
+  toggle.setAttribute('aria-expanded', ui.statsOpen ? 'true' : 'false');
+  add(head, toggle);
+  if (!ui.statsOpen) return;
   row(head, 'Ztráty jednotek', fmt(stats.losses));
   row(head, 'Kolonizace / dobytí', stats.colonized + ' / ' + stats.conquered);
   row(head, 'Expedice', stats.expeditions);
@@ -1958,9 +2061,9 @@ function renderStats(c) {
   row(head, 'Události vyřešeny', stats.eventsResolved);
   row(head, 'Čas hry', fmtTime(stats.ageSec));
   row(head, 'Vítězství', state.victory.achieved ? 'dosaženo – hegemonie 50 % a 1. místo' : 'hegemonie 50 % a 1. místo v žebříčku');
-  const ach = card(c, 'Úspěchy (' + stats.achievements + ' / ' + GameCore.ACHIEVEMENTS.length + ')');
+  add(head, node('h4', 'ai-attention-title', 'Úspěchy'));
   GameCore.achievementStatus(state).forEach(a => {
-    const line = add(ach, node('div', 'task-line'));
+    const line = add(head, node('div', 'task-line'));
     const body = add(line, node('div', 'task-body'));
     add(body, node('strong', '', (a.claimed ? '✓ ' : '') + a.name));
     add(body, node('span', 'muted', a.desc + ' ' + fmt(Math.min(a.value, a.target)) + ' / ' + a.target +
@@ -1972,9 +2075,9 @@ function renderStats(c) {
     add(line, btn);
   });
   if (state.event.history.length) {
-    const hist = card(c, 'Historie událostí');
+    add(head, node('h4', 'ai-attention-title', 'Historie událostí'));
     state.event.history.slice(0, 10).forEach(h => {
-      add(hist, node('p', '', h.title + ': ' + h.text));
+      add(head, node('p', 'muted', h.title + ': ' + h.text));
     });
   }
 }
@@ -1982,17 +2085,21 @@ function renderMessages(c) {
   const messages = card(c, 'Zprávy a nabídky');
   if (!state.messages.length) add(messages, node('p', 'muted', 'Zatím žádné zprávy. AI rasy se ozvou samy.'));
   state.messages.slice(0, 20).forEach(msg => {
-    const entry = add(messages, node('div', 'log-entry'));
-    add(entry, node('strong', '', msg.title));
-    add(entry, node('p', '', msg.text));
-    if (msg.offer && msg.status === 'pending') {
+    const pending = msg.offer && msg.status === 'pending';
+    const entry = add(messages, node('div', 'message-item' + (pending ? ' message-pending' : '')));
+    const titleLine = add(entry, node('div', 'message-title-line'));
+    add(titleLine, node('strong', '', msg.title));
+    if (pending) add(titleLine, node('span', 'tag neutral', 'čeká'));
+    else if (msg.offer) add(titleLine, node('span', 'tag', msg.status === 'accepted' ? 'přijato' : 'odmítnuto'));
+    add(entry, node('p', 'muted', msg.text));
+    if (pending) {
       const btns = add(entry, node('div', 'btn-row'));
       add(btns, button(msg.offer.type === 'diplomacy' ? 'Přijmout návrh'
           : msg.offer.type === 'tech' ? 'Přijmout technologii' : 'Přijmout obchod',
         () => {
           const r = GameCore.acceptOffer(state, msg.id);
           runAction(r, r.tech ? 'Technologie ' + r.techName + ' převzata.' : 'Přijato.');
-        }));
+        }, 'primary'));
       if (msg.offer.type !== 'diplomacy' && msg.offer.type !== 'tech') {
         add(btns, button('Smlouvat o lepší cenu', () => {
           const r = GameCore.haggleOffer(state, msg.id);
@@ -2002,8 +2109,6 @@ function renderMessages(c) {
         }));
       }
       add(btns, button('Odmítnout', () => runAction(GameCore.declineOffer(state, msg.id), 'Nabídka odmítnuta.')));
-    } else if (msg.offer) {
-      add(entry, node('small', '', msg.status === 'accepted' ? 'Přijato.' : 'Odmítnuto.'));
     }
   });
 }
@@ -2057,7 +2162,7 @@ function renderTrade(c) {
 
   const routes = card(c, 'Obchodní trasy');
   const routeList = GameCore.tradeRoutes(state);
-  if (!routeList.length) add(routes, node('p', 'muted', 'Žádná trasa. Uzavři obchodní pakt nebo alianci v Diplomacii a trasa začne vydělávat.'));
+  if (!routeList.length) add(routes, node('p', 'muted', 'Žádná trasa. Uzavři obchodní pakt nebo alianci v Rasy a trasa začne vydělávat.'));
   routeList.forEach(route => {
     const race = GameCore.raceById(route.raceId);
     row(routes, (race ? race.name : route.raceId) + ' (' + GameCore.DIPLOMACY_STATES[route.status] + ')',
@@ -2066,108 +2171,150 @@ function renderTrade(c) {
   if (routeList.length) row(routes, 'Celkový příjem tras', '+' + fmt(GameCore.tradeRouteIncome(state)) + ' Naq/min');
 
   const units = card(c, 'Nákup jednotek od AI');
-  add(units, node('p', 'muted', 'Okamžité dodání do rezervy. S rasou ve válce obchodovat nelze a jednotky se musí vejít do kasáren/loděnic.'));
+  add(units, node('p', 'muted', 'Okamžité dodání do rezervy od ras s nejlepšími vztahy. S rasou ve válce obchodovat nelze a jednotky se musí vejít do kasáren/loděnic.'));
   const qr = add(units, node('div', 'row'));
   add(qr, node('span', '', 'Počet'));
   add(qr, stepper(ui.buyUnitQty, 1, 1, 50, v => { ui.buyUnitQty = v; renderAi(); }, ' ks'));
-  state.aiFactions.filter(f => f.status !== 'war').slice(0, 6).forEach(faction => {
-    const race = GameCore.raceById(faction.raceId);
-    add(units, node('p', '', (race ? race.name : faction.raceId) + ' · vztah ' + faction.relation));
-    const btns2 = add(units, node('div', 'btn-row'));
-    GameCore.UNIT_KEYS.forEach(key => {
-      add(btns2, button('Koupit ' + ui.buyUnitQty + '× ' + GameCore.UNITS[key].name, () => {
-        const result = GameCore.buyUnitsFromAi(state, faction.raceId, key, ui.buyUnitQty);
-        runAction(result, 'Jednotky dodány do rezervy.');
-      }));
+  state.aiFactions.filter(f => f.status !== 'war')
+    .slice().sort((a, b) => b.relation - a.relation).slice(0, 6).forEach(faction => {
+      const race = GameCore.raceById(faction.raceId);
+      const item = add(units, node('div', 'trade-unit-item'));
+      const line = add(item, node('div', 'ranking-line'));
+      const dot = add(line, node('span', 'race-dot'));
+      dot.style.background = raceColor(faction.raceId);
+      add(line, node('span', 'ranking-name', race ? race.name : faction.raceId));
+      add(line, node('strong', relationClass(faction.relation), String(faction.relation)));
+      const btns2 = add(item, node('div', 'trade-unit-buttons'));
+      GameCore.UNIT_KEYS.forEach(key => {
+        add(btns2, button(ui.buyUnitQty + '× ' + GameCore.UNITS[key].name, () => {
+          const result = GameCore.buyUnitsFromAi(state, faction.raceId, key, ui.buyUnitQty);
+          runAction(result, 'Jednotky dodány do rezervy.');
+        }));
+      });
     });
-  });
 }
-function renderDiplomacy(c) {
-  const head = card(c, 'Diplomacie');
-  add(head, node('p', 'muted', 'Vztah −100 až +100. Spojenec a pakt o neútočení na tebe neútočí, obchodní pakt a aliance dávají obchodní trasu. Útok na rasu v paktu je porušení a vztahy se všemi klesnou.'));
+function renderRaceDetail(parent, faction, race, planets) {
+  const detail = add(parent, node('div', 'race-detail'));
+  const planetNames = state.planets
+    .filter(p => p.status === 'ai' && p.ownerRaceId === faction.raceId)
+    .map(p => p.name);
+  row(detail, 'Planety', planets + (planetNames.length ? ' · ' + planetNames.join(', ') : ''));
+  row(detail, 'Síla', fmt(faction.power) + ' · tvá moc ' + fmt(GameCore.playerPower(state)));
+  const aiRes = faction.research || { military:0, economy:0, exploration:0 };
+  const aheadBy = GameCore.aiResearchTotal(faction) - GameCore.playerResearchTotal(state);
+  row(detail, 'Výzkum', GameCore.aiResearchTotal(faction) + ' úrovní (vojenský ' +
+    (aiRes.military || 0) + ' · ekonomika ' + (aiRes.economy || 0) +
+    ' · průzkum ' + (aiRes.exploration || 0) + ')' +
+    (aheadBy > 0 ? ' – před tebou o ' + aheadBy : aheadBy < 0 ? ' – za tebou o ' + (-aheadBy) : ' – stejně jako ty'));
+  row(detail, 'Doktrína', GameCore.DOCTRINES[faction.doctrine || GameCore.doctrineForRace(race)].name);
+  const newRace = state.newRaces ? state.newRaces.find(r => r.id === faction.raceId) : null;
+  if (newRace) {
+    row(detail, 'Původ nové rasy', newRace.originLabel + ' · domov ' + newRace.home);
+    add(detail, node('p', 'muted', 'Povaha: agrese ' + Math.round(newRace.aggression * 100) +
+      ' %, těžba ×' + fmt1(newRace.mining) + ', armáda ×' + fmt1(newRace.army) +
+      ', výzkum ×' + fmt1(newRace.research) + '.'));
+    add(detail, node('h4', 'ai-attention-title', 'Nová rasa'));
+    const supportBtns = add(detail, node('div', 'btn-row'));
+    [['Uznat nezávislost', 'recognize'], ['Dar nové rase (300 Naq / 200 Tri)', 'gift'],
+     ['Spojenectví s novou rasou', 'alliance'], ['Tribut od nové rasy', 'tribute'],
+     ['Potlačit (válka)', 'suppress']
+    ].forEach(([label, action]) => {
+      add(supportBtns, button(label, () => {
+        const r = GameCore.supportNewRace(state, faction.raceId, action);
+        runAction(r, r.ok ? r.text : '');
+      }, action === 'suppress' ? 'danger-btn' : 'primary'));
+    });
+  }
+  const relRow = add(detail, node('div', 'row'));
+  add(relRow, node('span', '', 'Vztah'));
+  add(relRow, node('strong', relationClass(faction.relation), String(faction.relation)));
+  const bar = add(detail, node('div', 'progress relation-bar'));
+  const fill = add(bar, node('i', relationClass(faction.relation)));
+  fill.style.width = Math.round((faction.relation + 100) / 2) + '%';
+  add(detail, node('p', 'muted', 'Spojenec a pakt o neútočení na tebe neútočí. Obchodní pakt a aliance dávají trasu. Útok na rasu v paktu vztahy se všemi zhorší.'));
+  const actions = [];
+  actions.push(['Dar (200 Naq / 100 Tri)', 'gift']);
+  if (faction.status === 'war') actions.push(['Nabídnout mír', 'offer_peace']);
+  if (faction.status === 'neutral') {
+    actions.push(['Pakt o neútočení', 'propose_nonaggression']);
+    actions.push(['Obchodní pakt', 'propose_trade']);
+  }
+  if (faction.status === 'nonaggression') actions.push(['Obchodní pakt', 'propose_trade']);
+  if (faction.status === 'trade') actions.push(['Aliance', 'propose_alliance']);
+  if (faction.status !== 'war') actions.push(['Požadovat tribut', 'demand_tribute']);
+  if (faction.status !== 'war') actions.push(['Vyhlásit válku', 'declare_war']);
+  const btns = add(detail, node('div', 'btn-row'));
+  actions.forEach(([label, action]) => {
+    add(btns, button(label, () => {
+      const result = GameCore.diplomacyAction(state, faction.raceId, action);
+      if (!result.ok) { notify(result.reason); return; }
+      saveGame(); renderAll(); notify(result.text);
+    }, action === 'declare_war' ? 'danger-btn' : ''));
+  });
+  const quote = GameCore.techExchangeQuote(state, faction.raceId);
+  if (quote.ok) {
+    add(detail, node('p', 'muted', 'Technologie k výměně: ' + quote.techName +
+      ' (AI úroveň ' + quote.aiLevel + ') za ' + fmt(quote.cost.naquadah) + ' Naq, ' +
+      fmt(quote.cost.trinium) + ' Tri a ' + quote.cost.fragments + ' fragmentů. ' +
+      'Krádež: šance ' + Math.round(GameCore.stealTechChance(state, faction) * 100) +
+      ' %, stojí 20 energie, odhalení zhorší vztahy a může znamenat válku.'));
+    const techBtns = add(detail, node('div', 'btn-row'));
+    const buyBtn = button('Vyměnit technologii ' + quote.techName, () => {
+      const result = GameCore.buyTechFromAi(state, faction.raceId);
+      if (!result.ok) { notify(result.reason); return; }
+      saveGame(); renderAll(); notify(result.text);
+    }, 'primary');
+    buyBtn.disabled = faction.status === 'war' || faction.relation < -20;
+    add(techBtns, buyBtn);
+    add(techBtns, button('Ukradnout technologii', () => {
+      const result = GameCore.stealTech(state, faction.raceId);
+      if (!result.ok) { notify(result.reason); return; }
+      saveGame(); renderAll(); notify(result.text);
+    }, 'danger-btn'));
+  }
+}
+function renderRaces(c) {
+  const head = card(c, 'Rasy');
+  add(head, node('p', 'muted', 'Války a horší vztahy jsou nahoře. Ťukni na rasu pro detail a akce.'));
   row(head, 'Tvá moc', fmt(GameCore.playerPower(state)));
   const cmp = GameCore.researchComparison(state);
   row(head, 'Tvůj výzkum', cmp.player + ' úrovní · ras před tebou: ' + cmp.ahead);
-  state.aiFactions.slice().sort((a, b) => b.relation - a.relation).forEach(faction => {
-    const race = GameCore.raceById(faction.raceId);
-    const planets = state.planets.filter(p => p.status === 'ai' && p.ownerRaceId === faction.raceId).length;
-    const cardEl = card(c, race ? race.name : faction.raceId);
-    cardEl.style.borderLeft = '6px solid ' + raceColor(faction.raceId);
-    const tags = add(cardEl, node('p', ''));
-    add(tags, node('span', 'tag ' + (faction.status === 'war' ? 'ai' : faction.status === 'alliance' || faction.status === 'trade' ? 'player' : 'neutral'),
-      GameCore.DIPLOMACY_STATES[faction.status]));
-    add(tags, node('span', 'tag', planets + ' planet · síla ' + fmt(faction.power)));
-    const newRace = state.newRaces ? state.newRaces.find(r => r.id === faction.raceId) : null;
-    if (newRace) {
-      add(tags, node('span', 'tag player', 'nová rasa'));
-      add(cardEl, node('p', 'muted', 'Vznik: ' + newRace.originLabel + ' · domov ' + newRace.home +
-        ' · povaha: agrese ' + Math.round(newRace.aggression * 100) + ' %, těžba ×' + fmt1(newRace.mining) +
-        ', armáda ×' + fmt1(newRace.army) + ', výzkum ×' + fmt1(newRace.research) + '.'));
-      const supportBtns = add(cardEl, node('div', 'btn-row'));
-      [['Uznat nezávislost', 'recognize'], ['Darovat 300 Naq / 200 Tri', 'gift'],
-       ['Spojenectví', 'alliance'], ['Požadovat tribut', 'tribute'], ['Potlačit (válka)', 'suppress']
-      ].forEach(([label, action]) => {
-        add(supportBtns, button(label, () => {
-          const r = GameCore.supportNewRace(state, faction.raceId, action);
-          runAction(r, r.ok ? r.text : '');
-        }, action === 'suppress' ? 'danger-btn' : 'primary'));
-      });
-    }
-    const aiRes = faction.research || { military:0, economy:0, exploration:0 };
-    const aheadBy = GameCore.aiResearchTotal(faction) - GameCore.playerResearchTotal(state);
-    add(cardEl, node('p', 'muted', 'Výzkum AI: celkem ' + GameCore.aiResearchTotal(faction) +
-      ' (vojenský ' + (aiRes.military || 0) + ' · ekonomika ' + (aiRes.economy || 0) +
-      ' · průzkum ' + (aiRes.exploration || 0) + ')' +
-      (aheadBy > 0 ? ' – před tebou o ' + aheadBy : aheadBy < 0 ? ' – za tebou o ' + (-aheadBy) : ' – stejně jako ty') +
-      ' · ' + GameCore.DOCTRINES[faction.doctrine || GameCore.doctrineForRace(race)].name));
-    const relRow = add(cardEl, node('div', 'row'));
-    add(relRow, node('span', '', 'Vztah'));
-    add(relRow, node('strong', relationClass(faction.relation), String(faction.relation)));
-    const bar = add(cardEl, node('div', 'progress relation-bar'));
-    const fill = add(bar, node('i', relationClass(faction.relation)));
-    fill.style.width = Math.round((faction.relation + 100) / 2) + '%';
-    const actions = [];
-    actions.push(['Dar (200 Naq / 100 Tri)', 'gift']);
-    if (faction.status === 'war') actions.push(['Nabídnout mír', 'offer_peace']);
-    if (faction.status === 'neutral') {
-      actions.push(['Pakt o neútočení', 'propose_nonaggression']);
-      actions.push(['Obchodní pakt', 'propose_trade']);
-    }
-    if (faction.status === 'nonaggression') actions.push(['Obchodní pakt', 'propose_trade']);
-    if (faction.status === 'trade') actions.push(['Aliance', 'propose_alliance']);
-    if (faction.status !== 'war') actions.push(['Požadovat tribut', 'demand_tribute']);
-    if (faction.status !== 'war') actions.push(['Vyhlásit válku', 'declare_war']);
-    const btns = add(cardEl, node('div', 'btn-row'));
-    actions.forEach(([label, action]) => {
-      add(btns, button(label, () => {
-        const result = GameCore.diplomacyAction(state, faction.raceId, action);
-        if (!result.ok) { notify(result.reason); return; }
-        saveGame(); renderAll(); notify(result.text);
-      }, action === 'declare_war' ? 'danger-btn' : ''));
+  const ranking = GameCore.raceRanking(state, 'score');
+  const rankByRace = {};
+  ranking.rows.forEach(r => { rankByRace[r.raceId] = r.scoreRank; });
+  const statusOrder = { war:0, neutral:1, nonaggression:2, trade:3, alliance:4 };
+  const list = card(c, '');
+  list.classList.add('race-list');
+  state.aiFactions.slice()
+    .sort((a, b) => (statusOrder[a.status] - statusOrder[b.status]) ||
+      a.relation - b.relation ||
+      String((GameCore.raceById(a.raceId) || {}).name || a.raceId)
+        .localeCompare(String((GameCore.raceById(b.raceId) || {}).name || b.raceId)))
+    .forEach(faction => {
+      const race = GameCore.raceById(faction.raceId);
+      const planets = state.planets.filter(p => p.status === 'ai' && p.ownerRaceId === faction.raceId).length;
+      const expanded = ui.expandedRaceId === faction.raceId;
+      const item = add(list, node('div', 'race-item'));
+      const main = button('', () => {
+        ui.expandedRaceId = expanded ? null : faction.raceId;
+        renderAi();
+      }, 'race-main');
+      main.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      const dot = add(main, node('span', 'race-dot'));
+      dot.style.background = raceColor(faction.raceId);
+      const text = add(main, node('span', 'race-text'));
+      const newRace = state.newRaces ? state.newRaces.find(r => r.id === faction.raceId) : null;
+      add(text, node('strong', '', (race ? race.name : faction.raceId) + (newRace ? ' ✦ nová' : '')));
+      add(text, node('span', 'muted', GameCore.DIPLOMACY_STATES[faction.status] +
+        ' · #' + (rankByRace[faction.raceId] || '—') + ' · ' + planets + ' planet · síla ' + fmt(faction.power)));
+      add(main, node('strong', 'race-relation ' + relationClass(faction.relation),
+        (faction.relation > 0 ? '+' : '') + faction.relation));
+      add(main, node('span', 'attention-chevron', expanded ? '▴' : '›'));
+      add(item, main);
+      if (expanded) renderRaceDetail(item, faction, race, planets);
     });
-    const quote = GameCore.techExchangeQuote(state, faction.raceId);
-    if (quote.ok) {
-      add(cardEl, node('p', 'muted', 'Technologie k výměně: ' + quote.techName +
-        ' (AI úroveň ' + quote.aiLevel + ') za ' + fmt(quote.cost.naquadah) + ' Naq, ' +
-        fmt(quote.cost.trinium) + ' Tri a ' + quote.cost.fragments + ' fragmentů. ' +
-        'Krádež: šance ' + Math.round(GameCore.stealTechChance(state, faction) * 100) +
-        ' %, stojí 20 energie, odhalení zhorší vztahy a může znamenat válku.'));
-      const techBtns = add(cardEl, node('div', 'btn-row'));
-      const buyBtn = button('Vyměnit technologii ' + quote.techName, () => {
-        const result = GameCore.buyTechFromAi(state, faction.raceId);
-        if (!result.ok) { notify(result.reason); return; }
-        saveGame(); renderAll(); notify(result.text);
-      }, 'primary');
-      buyBtn.disabled = faction.status === 'war' || faction.relation < -20;
-      add(techBtns, buyBtn);
-      add(techBtns, button('Ukradnout technologii', () => {
-        const result = GameCore.stealTech(state, faction.raceId);
-        if (!result.ok) { notify(result.reason); return; }
-        saveGame(); renderAll(); notify(result.text);
-      }, 'danger-btn'));
-    }
-  });
 }
+
 
 window.addEventListener('DOMContentLoaded', loadGame);
 if ('serviceWorker' in navigator) {

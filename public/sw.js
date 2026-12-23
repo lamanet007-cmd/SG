@@ -1,6 +1,6 @@
 'use strict';
-/* Stellar Command v30 – offline cache statických souborů. */
-const CACHE = 'stellar-command-v30';
+/* Stellar Command v31 – offline cache statických souborů. */
+const CACHE = 'stellar-command-v31';
 const ASSETS = ['./', 'index.html', 'style.css', 'game.js', 'game-core.js',
   'data.json', 'manifest.webmanifest', 'icon.svg', 'icon-maskable.svg', '404.html'];
 self.addEventListener('install', event => {

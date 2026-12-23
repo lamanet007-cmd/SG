@@ -262,3 +262,52 @@ footer button{flex:0 1 auto}
 .task-body strong{overflow-wrap:anywhere}
 .task-claim{flex:none;width:auto;min-width:104px}
 @media (max-width:380px){.task-line{flex-wrap:wrap}.task-claim{width:100%}}
+
+/* ===== v31 AI A+B: souhrn, kompaktní rasy, obchod/zprávy/žebříček ===== */
+.ai-summary-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:8px 0}
+.ai-attention-title{font-size:14px;margin:14px 0 6px}
+.attention-line{width:100%;display:flex;gap:10px;align-items:center;text-align:left;
+  background:rgba(10,20,40,.45);margin:6px 0;padding:10px 12px;min-height:52px}
+.attention-text{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
+.attention-text strong,.attention-text .muted{overflow-wrap:anywhere}
+.attention-chevron{flex:none;color:var(--muted);font-size:20px;line-height:1}
+.ai-subtabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.ai-subtabs .chip{min-width:0;padding:8px 4px;font-size:13px;white-space:nowrap}
+.race-list{padding:6px 14px}
+.race-item{border-top:1px solid var(--border)}
+.race-item:first-child{border-top:none}
+.race-main{width:100%;display:flex;gap:10px;align-items:center;text-align:left;
+  background:transparent;border:none;padding:8px 2px;min-height:56px}
+.race-dot{width:14px;height:14px;border-radius:50%;flex:none;
+  border:1px solid rgba(255,255,255,.75)}
+.race-text{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}
+.race-text strong{font-size:15px;overflow-wrap:anywhere}
+.race-text .muted{font-size:12px;overflow-wrap:anywhere}
+.race-relation{flex:none;min-width:38px;text-align:right;font-size:16px}
+.race-detail{background:rgba(10,20,40,.45);border:1px solid var(--border);border-radius:12px;
+  padding:10px 12px;margin:2px 0 10px}
+.race-detail .row{margin:6px 0;font-size:13px}
+.ranking-sort-chips .chip{flex:1 1 96px}
+.ranking-item{border-top:1px solid var(--border);padding:8px 10px;border-radius:12px}
+.ranking-item:first-of-type{border-top:none}
+.ranking-line{display:flex;gap:9px;align-items:center;min-width:0}
+.ranking-name{flex:1 1 auto;min-width:0;overflow-wrap:anywhere;font-size:14px}
+.ranking-score{flex:none;text-align:right}
+.ranking-detail{margin:3px 0 0 23px;font-size:12px}
+.message-item{border-top:1px solid var(--border);padding:9px 10px;border-radius:12px}
+.message-item:first-of-type{border-top:none}
+.message-pending{background:rgba(10,20,40,.45);border:1px solid var(--border);margin:8px 0}
+.message-title-line{display:flex;gap:8px;align-items:flex-start;justify-content:space-between}
+.message-title-line strong{min-width:0;overflow-wrap:anywhere}
+.message-title-line .tag{flex:none;margin:0}
+.message-item p{margin:4px 0}
+.trade-unit-item{border-top:1px solid var(--border);padding:9px 0}
+.trade-unit-item:first-of-type{border-top:none}
+.trade-unit-buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}
+.trade-unit-buttons button{min-width:0;padding:9px 8px;font-size:13px;overflow-wrap:anywhere}
+@media (max-width:420px){
+  .ai-summary-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ai-subtabs .chip{font-size:12px;padding:8px 2px}
+  .race-main{gap:8px}
+  .race-relation{min-width:34px;font-size:15px}
+}
