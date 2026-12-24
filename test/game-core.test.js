@@ -233,7 +233,7 @@ test('migrace v19 → v25 zachová postup a nabídne výběr rasy', () => {
     techFragments: 9, battleLogs: [], anomalies: [{ id: 2 }]
   };
   const s = Core.normalizeState(config, old, T0);
-  assert.equal(s.version, 'v32.1');
+  assert.equal(s.version, 'v33');
   assert.equal(s.needsRaceChoice, true);
   assert.equal(s.resources.naquadah, 3000);
   assert.equal(s.research.weapons.level, 2);
@@ -433,7 +433,7 @@ test('v25 migrace v20 → v25 zachová postup, přidá hrdiny/vztahy/trh', () =>
   delete v20.heroes; delete v20.market;
   v20.aiFactions.forEach(f => { f.relation = 75; delete f.status; });
   const s = Core.normalizeState(config, JSON.parse(JSON.stringify(v20)), T0);
-  assert.equal(s.version, 'v32.1');
+  assert.equal(s.version, 'v33');
   assert.equal(s.raceId, 'earth');
   assert.equal(s.planets.find(p => p.id === 'abydos').status, 'owned');
   assert.equal(s.heroes.length, 2);
@@ -598,7 +598,7 @@ test('v23 migrace starého výzkumu do stromu bez ztráty bonusů', () => {
   };
   delete saved.researchQueue;
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v32.1');
+  assert.equal(loaded.version, 'v33');
   assert.equal(loaded.research.weapons.level, 3);
   assert.equal(loaded.research.shields.level, 2);
   assert.equal(loaded.research.hyperdrive.level, 2);
@@ -771,7 +771,7 @@ test('v25 migrace v23 → v25 bez ztráty jednotek, poškozené mise se normaliz
   delete saved.missions; delete saved.missionHistory; delete saved.aiMissions;
   saved.anomalies = [{ id:2, name:'Stará', rewardType:'naquadah', rewardValue:500 }];
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v32.1');
+  assert.equal(loaded.version, 'v33');
   assert.equal(loaded.fleets[0].units.ship, 4);
   assert.equal(loaded.reserveUnits.infantry, 12);
   assert.deepEqual(loaded.missions, []);
@@ -982,7 +982,7 @@ test('v25 migrace v24 → v25: postup, letící mise bez prodloužení, poškoze
   saved.version = 'v24';
   delete saved.doctrine; delete saved.scientists; delete saved.projects; delete saved.reverseDiscounts;
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v32.1');
+  assert.equal(loaded.version, 'v33');
   assert.equal(loaded.fleets[0].units.ship, 4);
   assert.equal(loaded.techFragments, 12);
   assert.equal(loaded.research.weapons.level, 2);
@@ -1239,7 +1239,7 @@ test('v26 migrace v25 → v26 bez ztráty postupu, poškozená kampaň se normal
   saved.version = 'v25';
   delete saved.campaign;
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v32.1');
+  assert.equal(loaded.version, 'v33');
   assert.equal(loaded.fleets[0].units.ship, 3);
   assert.equal(loaded.techFragments, 9);
   assert.equal(loaded.campaign.atlantis.unlocked, false);
@@ -1490,7 +1490,7 @@ test('v27 migrace v26: přes-limit planety a zásoby nad stropem zůstanou, poš
   home.spec = 'nesmysl'; home.specCooldownSec = -5;
   delete saved.rankingSnapshot;
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v32.1');
+  assert.equal(loaded.version, 'v33');
   assert.equal(loaded.resources.naquadah, 99999);
   const loadedHome = loaded.planets.find(p => p.id === 'home');
   assert.equal(loadedHome.buildings.mineNaquadah, 25); // grandfathering, nic se nebourá
@@ -1639,7 +1639,7 @@ test('v28 design audit: save v27 se načte bez ztráty postupu, verze v29.1', ()
   const saved = JSON.parse(JSON.stringify(s));
   saved.version = 'v27';
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v32.1');
+  assert.equal(loaded.version, 'v33');
   assert.equal(loaded.raceId, 'earth');
   assert.equal(loaded.resources.naquadah, 4321);
   assert.equal(loaded.planets.length, s.planets.length);
@@ -1653,7 +1653,7 @@ test('v29 Stavby A+B: save v28 se načte bez ztráty postupu, verze v29.1, save 
   const saved = JSON.parse(JSON.stringify(s));
   saved.version = 'v28';
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v32.1');
+  assert.equal(loaded.version, 'v33');
   assert.equal(loaded.resources.naquadah, 4321);
   assert.equal(loaded.planets.find(p => p.id === 'home').buildings.mineNaquadah, 3);
   const fs = require('node:fs');
@@ -1669,7 +1669,7 @@ test('v29.1 navigace v jedné řadě: save v29 se načte bez ztráty postupu, ve
   const saved = JSON.parse(JSON.stringify(s));
   saved.version = 'v29';
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v32.1');
+  assert.equal(loaded.version, 'v33');
   assert.equal(loaded.raceId, 'ancient');
   assert.equal(loaded.resources.naquadah, 4027);
   const fs = require('node:fs');
@@ -1782,7 +1782,7 @@ test('v30 migrace v29.1 a poškozený save bez ztráty postupu', () => {
   delete saved.tasks; delete saved.stats; delete saved.event; delete saved.settings;
   saved.heroes[0].equipment = { device:'neexistuje' };
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v32.1');
+  assert.equal(loaded.version, 'v33');
   assert.equal(loaded.raceId, 'ancient');
   assert.equal(loaded.resources.naquadah, 4027);
   assert.equal(loaded.techFragments, 7);
@@ -1810,7 +1810,7 @@ test('v31 AI A+B: migrace v30 a statistiky na Domů, ne v AI', () => {
   const saved = JSON.parse(JSON.stringify(s));
   saved.version = 'v30';
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v32.1');
+  assert.equal(loaded.version, 'v33');
   assert.equal(loaded.raceId, 'ancient');
   assert.equal(loaded.resources.naquadah, 4027);
   assert.equal(loaded.techFragments, 7);
@@ -1818,8 +1818,8 @@ test('v31 AI A+B: migrace v30 a statistiky na Domů, ne v AI', () => {
   const ui = fs.readFileSync(__dirname + '/../public/game.js', 'utf8');
   const css = fs.readFileSync(__dirname + '/../public/style.css', 'utf8');
   const sw = fs.readFileSync(__dirname + '/../public/sw.js', 'utf8');
+  assert.match(ui, /stellar_save_v33/);
   assert.match(ui, /stellar_save_v32/);
-  assert.match(ui, /stellar_save_v31/);
   assert.match(ui, /stellar_save_v30/);
   assert.match(ui, /renderAiSummary/);
   assert.match(ui, /label: 'Rasy'/);
@@ -1832,7 +1832,7 @@ test('v31 AI A+B: migrace v30 a statistiky na Domů, ne v AI', () => {
   assert.match(ui, /renderStatsHome\(c\)/);
   assert.match(css, /\.ai-subtabs\{display:grid;grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/);
   assert.match(css, /\.race-main\{/);
-  assert.match(sw, /stellar-command-v32.1/);
+  assert.match(sw, /stellar-command-v33/);
 });
 
 test('v31.1 AI kompaktně a cache se aktualizuje', () => {
@@ -1841,7 +1841,7 @@ test('v31.1 AI kompaktně a cache se aktualizuje', () => {
   const saved = JSON.parse(JSON.stringify(s));
   saved.version = 'v31';
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v32.1');
+  assert.equal(loaded.version, 'v33');
   assert.equal(loaded.resources.naquadah, 4027);
   const fs = require('node:fs');
   const ui = fs.readFileSync(__dirname + '/../public/game.js', 'utf8');
@@ -1859,12 +1859,12 @@ test('v31.1 AI kompaktně a cache se aktualizuje', () => {
   assert.match(ui, /ai-actions/);
   assert.match(css, /\.ai-actions button\{/);
   // aktualizace: verzované assety, no-cache na serveru, SW bez HTTP cache + reload jednou
-  assert.match(index, /game\.js\?v=32/);
-  assert.match(index, /style\.css\?v=32/);
-  assert.match(index, /id="game-version">v32.1</);
+  assert.match(index, /game\.js\?v=33/);
+  assert.match(index, /style\.css\?v=33/);
+  assert.match(index, /id="game-version">v33</);
   assert.match(server, /maxAge: 0/);
   assert.doesNotMatch(server, /'1h'/);
-  assert.match(sw, /stellar-command-v32.1/);
+  assert.match(sw, /stellar-command-v33/);
   assert.match(sw, /cache: 'no-store'/);
   assert.match(sw, /skipWaiting/);
   assert.match(sw, /clients\.claim/);
@@ -1879,7 +1879,7 @@ test('v32 portréty hrdinů: 80 tváří, migrace v31.1, offline data', () => {
   const saved = JSON.parse(JSON.stringify(s));
   saved.version = 'v31.1';
   const loaded = Core.normalizeState(config, saved, T0);
-  assert.equal(loaded.version, 'v32.1');
+  assert.equal(loaded.version, 'v33');
   assert.equal(loaded.raceId, 'nox');
   assert.equal(loaded.resources.naquadah, 4321);
   assert.ok(loaded.heroes.length >= 2);
@@ -1902,12 +1902,12 @@ test('v32 portréty hrdinů: 80 tváří, migrace v31.1, offline data', () => {
   assert.match(ui, /probe\.onerror/); // písmenový fallback
   assert.match(css, /\.avatar-portrait\{color:transparent/);
   assert.match(css, /background-size:500% 400%/);
-  assert.match(index, /heroes-data\.js\?v=32.1/);
-  assert.match(index, /id="game-version">v32.1</);
-  assert.match(sw, /stellar-command-v32.1/);
-  assert.match(sw, /heroes-data\.js\?v=32.1/);
+  assert.match(index, /heroes-data\.js\?v=33/);
+  assert.match(index, /id="game-version">v33</);
+  assert.match(sw, /stellar-command-v33/);
+  assert.match(sw, /heroes-data\.js\?v=33/);
+  assert.match(ui, /stellar_save_v33/);
   assert.match(ui, /stellar_save_v32/);
-  assert.match(ui, /stellar_save_v31/);
 });
 
 test('v32.1 GitHub Pages a export/import savu', () => {
@@ -1928,8 +1928,91 @@ test('v32.1 GitHub Pages a export/import savu', () => {
   assert.equal(back.ok, true);
   assert.equal(back.state.raceId, 'earth');
   assert.equal(back.state.resources.naquadah, 4321);
-  assert.equal(back.state.version, 'v32.1');
+  assert.equal(back.state.version, 'v33');
   assert.equal(Core.importSave(null, 'tohle neni json', 1700000002000).ok, false);
   assert.equal(Core.importSave(null, '{"app":"jina","state":{}}', 1700000002000).ok, false);
   assert.equal(Core.importSave(null, '{"version":"v32","planets":[],"resources":{"naquadah":1,"trinium":2}}', 1700000002000).ok, false);
+});
+
+test('v33 Planety A+B: vzdálenost od domovské, řazení a filtry', () => {
+  const s = fresh('nox');
+  const home = Core.homePlanet(s);
+  assert.equal(home.status, 'home');
+  const homeInfo = Core.distanceFromHome(s, home);
+  assert.equal(homeInfo.isHome, true);
+  assert.equal(homeInfo.travelSec, 0);
+  assert.equal(homeInfo.band, 'domovská');
+  const far = s.planets.find(p => p.galaxy !== home.galaxy);
+  const farInfo = Core.distanceFromHome(s, far);
+  const quote = Core.missionQuote(s, home.id, far.id, {});
+  assert.equal(farInfo.travelSec, quote.travelSec);
+  assert.equal(farInfo.distance, quote.distance);
+  assert.equal(farInfo.crossGalaxy, true);
+  assert.equal(farInfo.band, 'jiná galaxie');
+  assert.ok(farInfo.travelSec >= 1800, 'jiná galaxie hodiny, ne minuty');
+  const mine = Core.planetList(s, 'mine', 'Vše');
+  assert.equal(mine[0].planet.id, home.id);
+  const neutral = Core.planetList(s, 'neutral', 'Vše');
+  assert.ok(neutral.length > 0 && neutral.every(i => i.planet.status === 'neutral'));
+  for (let i = 1; i < neutral.length; i++)
+    assert.ok(neutral[i].info.travelSec >= neutral[i - 1].info.travelSec, 'řazeno od nejbližší');
+  const ai = Core.planetList(s, 'ai', home.galaxy);
+  assert.ok(ai.every(i => i.planet.status === 'ai' && i.planet.galaxy === home.galaxy));
+  const anomalies = Core.planetList(s, 'anomalies', 'Vše');
+  assert.ok(anomalies.length >= 3 && anomalies.every(i => i.kind === 'anomaly' && i.info.travelSec > 0));
+  const fs = require('node:fs');
+  const ui = fs.readFileSync(__dirname + '/../public/game.js', 'utf8');
+  const css = fs.readFileSync(__dirname + '/../public/style.css', 'utf8');
+  assert.match(ui, /planet-distance/);
+  assert.match(ui, /od domovské/);
+  assert.match(ui, /planetMapOpen/);
+  assert.doesNotMatch(ui, /planet-visual|planetVisualClass|planet-card/);
+  assert.doesNotMatch(css, /\.planet-visual/);
+});
+
+test('v33 notifikace: kategorie, tichý režim, deduplikace, migrace a export', () => {
+  const s = fresh('earth');
+  const n = s.settings.notifications;
+  assert.deepEqual([n.attacks, n.missions, n.buildings, n.messages, n.tasks],
+    [true, true, false, true, false]);
+  assert.equal(Core.classifyNotification('⚠ Wraithové míří na planetu Abydos'), 'attacks');
+  assert.equal(Core.classifyNotification('Sklizeň Wraithů míří na Athos'), 'attacks');
+  assert.equal(Core.classifyNotification('Expedice se vrátila s kořistí'), 'missions');
+  assert.equal(Core.classifyNotification('Stavba dokončena: Důl na planetě Země'), 'buildings');
+  assert.equal(Core.classifyNotification('Nová obchodní nabídka od Tollánů'), 'messages');
+  assert.equal(Core.classifyNotification('Úkol splněn: Postav 3 budovy'), 'tasks');
+  const noon = new Date(2026, 11, 24, 12, 0).getTime();
+  const night = new Date(2026, 11, 24, 23, 30).getTime();
+  assert.equal(Core.notificationDecision(s, 'missions', noon).notify, true);
+  assert.equal(Core.notificationDecision(s, 'buildings', noon).notify, false);
+  assert.equal(Core.notificationDecision(s, 'missions', night).reason, 'quiet');
+  assert.equal(Core.notificationDecision(s, 'attacks', night, true).notify, true);
+  Core.setNotificationSetting(s, 'criticalAttacks', false);
+  assert.equal(Core.notificationDecision(s, 'attacks', night, true).reason, 'quiet');
+  Core.setNotificationSetting(s, 'buildings', true);
+  Core.setNotificationSetting(s, 'quietStart', 21);
+  assert.equal(s.settings.notifications.buildings, true);
+  assert.equal(s.settings.notifications.quietStart, 21);
+  assert.equal(Core.claimNotification(s, 'attack:test', noon), true);
+  assert.equal(Core.claimNotification(s, 'attack:test', noon), false);
+  const saved = JSON.parse(JSON.stringify(s));
+  saved.version = 'v32.1';
+  const loaded = Core.normalizeState(config, saved, T0);
+  assert.equal(loaded.version, 'v33');
+  assert.equal(loaded.settings.notifications.buildings, true);
+  assert.equal(Core.claimNotification(loaded, 'attack:test', noon), false);
+  const back = Core.importSave(null, Core.exportSave(loaded, noon), noon);
+  assert.equal(back.ok, true);
+  assert.equal(back.state.settings.notifications.quietStart, 21);
+  const fs = require('node:fs');
+  const ui = fs.readFileSync(__dirname + '/../public/game.js', 'utf8');
+  const sw = fs.readFileSync(__dirname + '/../public/sw.js', 'utf8');
+  const index = fs.readFileSync(__dirname + '/../public/index.html', 'utf8');
+  assert.match(ui, /Povolit notifikace/);
+  assert.match(ui, /Testovací notifikace/);
+  assert.match(ui, /Tichý režim v noci/);
+  assert.match(ui, /showNotification/);
+  assert.match(sw, /notificationclick/);
+  assert.match(sw, /stellar-command-v33/);
+  assert.match(index, /id="game-version">v33</);
 });

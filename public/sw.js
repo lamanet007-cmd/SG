@@ -1,9 +1,9 @@
 'use strict';
-/* Stellar Command v32.1 – offline cache; HTML/JS/CSS vždy network-first bez HTTP cache,
+/* Stellar Command v33 – offline cache; HTML/JS/CSS vždy network-first bez HTTP cache,
    aby po nasazení nové verze nikdy nezůstala viset stará. */
-const CACHE = 'stellar-command-v32.1';
-const ASSETS = ['./', 'index.html', 'style.css?v=32.1', 'game.js?v=32.1',
-  'game-core.js?v=32.1', 'heroes-data.js?v=32.1', 'data.json', 'manifest.webmanifest',
+const CACHE = 'stellar-command-v33';
+const ASSETS = ['./', 'index.html', 'style.css?v=33', 'game.js?v=33',
+  'game-core.js?v=33', 'heroes-data.js?v=33', 'data.json', 'manifest.webmanifest',
   'icon.svg', 'icon-maskable.svg', '404.html'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE)
@@ -24,4 +24,18 @@ self.addEventListener('fetch', event => {
     return response;
   }).catch(() => caches.match(event.request, { ignoreSearch: true })
     .then(cached => cached || caches.match('index.html'))));
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const target = (event.notification.data && event.notification.data.url) || './#home';
+  event.waitUntil(clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+    for (const client of list) {
+      if ('focus' in client) {
+        if ('navigate' in client) client.navigate(target).catch(() => {});
+        return client.focus();
+      }
+    }
+    return clients.openWindow(target);
+  }));
 });

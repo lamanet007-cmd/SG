@@ -1,5 +1,5 @@
 'use strict';
-/* Stellar Command v32.1 – čisté herní jádro (prohlížeč i Node testy).
+/* Stellar Command v33 – čisté herní jádro (prohlížeč i Node testy).
    AI běží offline v prohlížeči, žádný server ani placené API. */
 (function (root, factory) {
   const api = factory();
@@ -7,7 +7,7 @@
   if (root) root.GameCore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
 
-  const VERSION = 'v32.1';
+  const VERSION = 'v33';
   const UNIT_KEYS = ['infantry', 'universal', 'ship', 'capital'];
   const BUILDING_KEYS = ['mineNaquadah', 'mineTrinium', 'powerPlant', 'housing', 'barracks', 'shipyard', 'researchLab', 'stargate', 'zpmReactor', 'warehouse', 'shieldGenerator', 'ancientArchive', 'defensePlatform'];
   const LEGACY_RESEARCH_KEYS = ['weapons', 'shields', 'hyperdrive', 'urbanization', 'mining'];
@@ -1516,6 +1516,48 @@
   function missionQuote(state, sourceId, targetId, opts) {
     return travelQuote(state, planetCoords(state, sourceId), planetCoords(state, targetId), opts);
   }
+  function homePlanet(state) {
+    return state.planets.find(p => p.status === 'home') || playerPlanets(state)[0] || state.planets[0] || null;
+  }
+  /* Vzdálenost a čas letu od domovské planety – stejný výpočet jako skutečná mise
+     včetně výzkumu, hrdinů a rasy. U anomálie expediční rychlost. */
+  function distanceFromHome(state, target, opts) {
+    const home = homePlanet(state);
+    if (!home || !target) return null;
+    const to = target.galaxy && target.x !== undefined
+      ? { x:num(target.x, 50), y:num(target.y, 34), galaxy:target.galaxy, name:target.name }
+      : planetCoords(state, target.id || target);
+    const quote = travelQuote(state, planetCoords(state, home.id), to,
+      Object.assign({}, opts || {}, target.risk ? { expedition:true } : {}));
+    const isHome = target.id === home.id;
+    const band = isHome ? 'domovská' : quote.crossGalaxy ? 'jiná galaxie'
+      : quote.distance <= 25 ? 'blízko' : quote.distance <= 55 ? 'daleko' : 'velmi daleko';
+    return { homeId:home.id, homeName:home.name, isHome, distance:quote.distance,
+      travelSec:isHome ? 0 : quote.travelSec, fuel:quote.fuel,
+      crossGalaxy:quote.crossGalaxy, band };
+  }
+  function planetList(state, filter, galaxy) {
+    const wantedGalaxy = galaxy && galaxy !== 'Vše' ? galaxy : null;
+    let items = [];
+    if (filter === 'anomalies') {
+      items = (state.anomalies || []).filter(a => !wantedGalaxy || a.galaxy === wantedGalaxy)
+        .map(a => ({ kind:'anomaly', id:a.id, anomaly:a, info:distanceFromHome(state, a) }));
+    } else {
+      items = state.planets.filter(p => {
+        if (wantedGalaxy && p.galaxy !== wantedGalaxy) return false;
+        if (filter === 'mine') return p.status === 'home' || p.status === 'owned';
+        if (filter === 'neutral') return p.status === 'neutral';
+        if (filter === 'ai') return p.status === 'ai';
+        return true;
+      }).map(p => ({ kind:'planet', id:p.id, planet:p, info:distanceFromHome(state, p) }));
+    }
+    return items.sort((a, b) => {
+      const ah = a.info && a.info.isHome ? 0 : 1, bh = b.info && b.info.isHome ? 0 : 1;
+      return ah - bh || ((a.info ? a.info.travelSec : 0) - (b.info ? b.info.travelSec : 0)) ||
+        String(a.planet ? a.planet.name : a.anomaly.name)
+          .localeCompare(String(b.planet ? b.planet.name : b.anomaly.name));
+    });
+  }
   function pushMissionHistory(state, entry) {
     state.missionHistory = state.missionHistory || [];
     state.missionHistory.unshift({ id: state.missionSeq ? state.missionSeq++ : state.missionHistory.length + 1,
@@ -3018,7 +3060,7 @@
   function normalizeState(config, saved, nowMs) {
     const now = nowMs || Date.now();
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return createInitialState(config, now);
-    if (![VERSION, 'v32', 'v31.1', 'v31', 'v30', 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'].includes(saved.version)) return migrateOldSave(config, saved, now);
+    if (![VERSION, 'v32.1', 'v32', 'v31.1', 'v31', 'v30', 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'].includes(saved.version)) return migrateOldSave(config, saved, now);
     const fromV20 = saved.version === 'v20';
     const state = createInitialState(config, now);
     state.raceId = raceById(saved.raceId) ? saved.raceId : null;
@@ -3282,7 +3324,7 @@
     state.lastTickAt = num(saved.lastTickAt, now) || now;
     state.createdAt = num(saved.createdAt, now) || now;
     ['difficulty','nextDifficulty','settings','stats','tasks','milestonesClaimed',
-     'achievementsClaimed','equipmentInventory','event','buffs','victory','ngPlus']
+     'achievementsClaimed','equipmentInventory','event','buffs','victory','ngPlus','notificationSeen']
       .forEach(k => { if (saved[k] !== undefined) state[k] = saved[k]; });
     ensureV30(state, now);
     return state;
@@ -4325,7 +4367,7 @@
   const EQUIPMENT_KEYS = Object.keys(EQUIPMENT);
   function defaultV30(nowMs) {
     return { difficulty:'normal', nextDifficulty:'normal',
-      settings:{ sound:true, vibration:true }, stats:defaultStats(), tasks:defaultTasks(nowMs),
+      settings:{ sound:true, vibration:true, notifications:defaultNotificationSettings() }, stats:defaultStats(), tasks:defaultTasks(nowMs),
       milestonesClaimed:{}, achievementsClaimed:{}, equipmentInventory:{},
       event:{ pending:null, cooldownSec:1200, history:[], seq:1 },
       buffs:{ attackSec:0, tradeSec:0, productionSec:0 },
@@ -4336,8 +4378,15 @@
     const d = defaultV30(now);
     if (!DIFFICULTIES[state.difficulty]) state.difficulty = 'normal';
     if (!DIFFICULTIES[state.nextDifficulty]) state.nextDifficulty = state.difficulty;
-    state.settings = { sound: !state.settings || state.settings.sound !== false,
-      vibration: !state.settings || state.settings.vibration !== false };
+    const oldSettings = state.settings && typeof state.settings === 'object' ? state.settings : {};
+    state.settings = { sound: oldSettings.sound !== false,
+      vibration: oldSettings.vibration !== false,
+      notifications: normalizeNotificationSettings(oldSettings.notifications) };
+    if (!state.notificationSeen || typeof state.notificationSeen !== 'object' || Array.isArray(state.notificationSeen))
+      state.notificationSeen = {};
+    Object.keys(state.notificationSeen).forEach(k => {
+      if (!Number.isFinite(state.notificationSeen[k])) delete state.notificationSeen[k];
+    });
     const stats = defaultStats();
     if (state.stats && typeof state.stats === 'object')
       Object.keys(stats).forEach(k => { stats[k] = clamp(Math.floor(num(state.stats[k])), 0, 1000000); });
@@ -4670,6 +4719,70 @@
     pushMessage(state, null, 'Schopnost: ' + ability.name, text, 'event');
     return { ok:true, text, ability:ability.name };
   }
+  /* ---------- Notifikace v33: kategorie, tichý režim, deduplikace ---------- */
+  const NOTIFICATION_CATEGORIES = {
+    attacks:'Útoky a sklizeň Wraithů', missions:'Dokončené mise a expedice',
+    buildings:'Stavby, výzkum a výroba', messages:'Zprávy, nabídky a události',
+    tasks:'Úkoly a úspěchy'
+  };
+  function defaultNotificationSettings() {
+    return { attacks:true, missions:true, buildings:false, messages:true, tasks:false,
+      quietEnabled:true, quietStart:22, quietEnd:7, criticalAttacks:true };
+  }
+  function normalizeNotificationSettings(src) {
+    const d = defaultNotificationSettings();
+    const o = src && typeof src === 'object' ? src : {};
+    Object.keys(NOTIFICATION_CATEGORIES).forEach(k => { d[k] = o[k] === undefined ? d[k] : o[k] === true; });
+    d.quietEnabled = o.quietEnabled === undefined ? d.quietEnabled : o.quietEnabled === true;
+    d.criticalAttacks = o.criticalAttacks === undefined ? d.criticalAttacks : o.criticalAttacks === true;
+    d.quietStart = clamp(Math.floor(num(o.quietStart, d.quietStart)), 0, 23);
+    d.quietEnd = clamp(Math.floor(num(o.quietEnd, d.quietEnd)), 0, 23);
+    return d;
+  }
+  function classifyNotification(text) {
+    const t = String(text || '');
+    if (/sklizeň|míří na|radar|útok|napadl|převor|odtržení|ztracena|padla/i.test(t)) return 'attacks';
+    if (/^Stavba dokončena|^Výroba dokončena|^Výzkum dokončen/i.test(t)) return 'buildings';
+    if (/úkol|úspěch|milník|odměna/i.test(t)) return 'tasks';
+    if (/nabídka|zpráva|událost|navrhují|diplomat|nová rasa|rozhodnutí čeká/i.test(t)) return 'messages';
+    if (/mise|expedice|průzkum|koloniz|flotila|bitv|vrátil|dorazil/i.test(t)) return 'missions';
+    return null;
+  }
+  function notificationDecision(state, category, nowMs, critical) {
+    ensureV30(state, nowMs);
+    const n = state.settings.notifications;
+    if (!NOTIFICATION_CATEGORIES[category] || !n[category])
+      return { notify:false, reason:'category-off' };
+    if (n.quietEnabled && !(critical && n.criticalAttacks)) {
+      const hour = new Date(nowMs || Date.now()).getHours();
+      const quiet = n.quietStart === n.quietEnd ? false
+        : n.quietStart < n.quietEnd ? hour >= n.quietStart && hour < n.quietEnd
+        : hour >= n.quietStart || hour < n.quietEnd;
+      if (quiet) return { notify:false, reason:'quiet' };
+    }
+    return { notify:true, reason:'ok' };
+  }
+  /* Každá událost jen jednou, i po reloadu: klíč se uloží do savu. */
+  function claimNotification(state, key, nowMs) {
+    ensureV30(state, nowMs);
+    const k = String(key || '').slice(0, 180);
+    if (!k || state.notificationSeen[k]) return false;
+    state.notificationSeen[k] = Math.floor(nowMs || Date.now());
+    const keys = Object.keys(state.notificationSeen);
+    if (keys.length > 240) keys.sort((a, b) => state.notificationSeen[a] - state.notificationSeen[b])
+      .slice(0, keys.length - 240).forEach(old => delete state.notificationSeen[old]);
+    return true;
+  }
+  function setNotificationSetting(state, key, value) {
+    ensureV30(state);
+    const n = state.settings.notifications;
+    if (Object.keys(NOTIFICATION_CATEGORIES).includes(key) ||
+        ['quietEnabled','criticalAttacks'].includes(key)) n[key] = value === true;
+    else if (key === 'quietStart' || key === 'quietEnd')
+      n[key] = clamp(Math.floor(num(value, n[key])), 0, 23);
+    else return { ok:false, reason:'Neznámé nastavení notifikací.' };
+    return { ok:true, notifications:clone(n) };
+  }
   function setDifficulty(state, difficultyId, forNext) {
     ensureV30(state);
     if (!DIFFICULTIES[difficultyId]) return { ok:false, reason:'Neznámá obtížnost.' };
@@ -4750,7 +4863,7 @@
       return { ok: false, reason: 'Soubor/kód není platný JSON. Uložená hra zůstala beze změny.' };
     }
     const saved = data && data.app === 'stellar-command' && data.state ? data.state : data;
-    const known = [VERSION, 'v32', 'v31.1', 'v31', 'v30', 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'];
+    const known = [VERSION, 'v32.1', 'v32', 'v31.1', 'v31', 'v30', 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'];
     if (!saved || typeof saved !== 'object' || Array.isArray(saved) || !known.includes(saved.version) ||
         !Array.isArray(saved.planets) || !saved.planets.length ||
         !saved.resources || typeof saved.resources !== 'object' ||
@@ -4785,7 +4898,7 @@
     recruitUnit, deployUnit, colonizeCost, colonizePlanet, scoutPlanet, scoutCost, attackPlanet,
     MISSION_TYPES, RISK_LABEL, planetCoords, distanceBetween, travelQuote, missionQuote,
     launchReinforce, launchExpedition, expeditionShipsAvailable, recallMission,
-    missionTargetCoords, missionProgress, radarPowerKnown, ensureAnomalies, processMissions,
+    missionTargetCoords, missionProgress, homePlanet, distanceFromHome, planetList, radarPowerKnown, ensureAnomalies, processMissions,
     acceptOffer, declineOffer, haggleOffer, exchange, aiTurn, tick, unitName, exploreAnomaly,
     heroDef, heroPool, heroBonuses, activeHeroes, heroRecruitCost, recruitHero, assignHero, gainHeroXp,
     factionOf, playerPower, allRaces, registerNewRaces, spawnNewRace, supportNewRace, interveneSecession, processNewRaces, NEW_RACE_MAX, NEW_RACE_COOLDOWN_SEC, raceRanking, updateRankingSnapshot, RANKING_SORTS, tradeRoutes, tradeRouteIncome, marketPrices, marketQuote, marketTrade,
@@ -4807,6 +4920,8 @@
     milestoneStatus, achievementStatus, claimMilestone, claimAchievement, statistics,
     hegemonyPercent, checkVictory, dismissVictory, pendingEvent, chooseEvent, spawnEvent,
     gainEquipment, equipHero, unequipHero, useHeroAbility, injureHero,
-    setDifficulty, setSetting, newGamePlus, processV30, difficultyOf
+    setDifficulty, setSetting, NOTIFICATION_CATEGORIES, defaultNotificationSettings,
+    normalizeNotificationSettings, classifyNotification, notificationDecision, claimNotification,
+    setNotificationSetting, newGamePlus, processV30, difficultyOf
   };
 });

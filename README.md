@@ -1,7 +1,7 @@
 # Stellar Command – Velení SGC
 
 Česká browserová strategická hra ve světě Hvězdné brány, inspirovaná SGWG
-(Stargate Webgame) a přizpůsobená na mobil. Aktuální verze **32.1**.
+(Stargate Webgame) a přizpůsobená na mobil. Aktuální verze **33**.
 
 **Hraj online:** https://lamanet007-cmd.github.io/SG/ (GitHub Pages, zdarma,
 bez vlastního build workflow a bez artefaktů).
@@ -285,3 +285,21 @@ Node server (`npm start`) zůstává jen pro vývoj.
   hru** (soubor `stellar-command-save.json`) a **Importovat uloženou hru**;
   import poškozený soubor odmítne bez přepsání stávající pozice.
 - Bez nových mechanik; save klíč zůstává v32 a migruje i starší postup.
+
+## Verze 33 – přehlednější Planety (A+B) a notifikace
+- Planety: nahoře souhrn a filtry Moje / Neutrální / AI / Anomálie
+  a volba galaxie, rozbalovací galaktická mapa a pod ní kompaktní
+  seznam řazený od nejbližší. V každém řádku je vpravo čas letu
+  od domovské planety (např. 18 min, 1 h 4 min, 2,4 h) a zda je
+  planeta blízko, daleko, velmi daleko, nebo v jiné galaxii.
+  Ťuknutí na řádek i na planetu na mapě rozbalí detail s akcemi.
+- Notifikace v Domů → Nastavení: povolení, testovací notifikace
+  a kategorie zvlášť (útoky a sklizeň, mise a expedice, stavby
+  a výzkum, zprávy a události, úkoly a úspěchy), tichý režim v noci
+  s volbou hodin a kritické útoky i v noci. Každá událost jen jednou.
+- Omezení: bez serveru na GitHub Pages není push při úplně zavřené
+  hře. Notifikace chodí, když nainstalovaná hra běží na pozadí,
+  a po znovuotevření přijde souhrn toho, co se mezitím stalo.
+  Žádný externí push server ani placené služby.
+- Save v33 migruje v32.1 i starší bez ztráty postupu, nastavení
+  notifikací se ukládá do savu a přenáší exportem/importem.
