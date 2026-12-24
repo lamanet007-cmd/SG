@@ -1,10 +1,16 @@
 name: Node.js checks
 
 on:
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
   push:
     branches: [main]
+    paths:
+      - 'public/**'
+      - 'test/**'
+      - 'server.js'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/node-checks.yml'
 
 jobs:
   test:
@@ -14,6 +20,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: npm install
+      - run: npm ci
       - run: npm run check
       - run: npm test
