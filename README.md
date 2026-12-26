@@ -318,6 +318,15 @@ Node server (`npm start`) zůstává jen pro vývoj.
 - **Save:** klíč v34, migrace z v33 i starších zachová postup, export/import
   přenáší i galaxii a sezónu.
 
+## Verze 35.1 – správce bez výroby armády, hromadná výroba
+- **Správce budov** už nikdy automaticky nevyrábí jednotky, v žádném plánu.
+  Starý plán armáda se převede na Obranu (kasárny, loděnice a obranné
+  budovy). Stavby a automatický výzkum podle rezervy běží dál.
+- **Hromadná výroba** je v záložce Armáda: jednotka, množství stepperem
+  i předvolbami, rozdělení mezi vhodné planety nebo jedna vybraná,
+  náhled ceny, kapacity, žoldu a času dokončení. Když dávka nejde celá,
+  ukáže maximum a důvod a nic se nezařadí částečně.
+
 ## Verze 35 – nové světy, správci a výzvy bez serveru
 - **Nové světy (B):** 9 neznámých sektorů v mlze (3 na galaxii) se odkrývá
   průzkumnou sondou z Planet (15 energie + palivo podle vzdálenosti),
@@ -327,8 +336,8 @@ Node server (`npm start`) zůstává jen pro vývoj.
   v řádku jako u ostatních. Lze je kolonizovat/dobývat, AI je používá také,
   objev dá odměnu podle rizika sektoru.
 - **Správci a automatizace (C):** ve Stavbách má každá planeta guvernéra
-  s plánem (těžba/výzkum/armáda/obchod/vyvážený/vypnuto). Sám zařazuje
-  stavby a u armádního/vyváženého plánu výrobu podle polí, energie
+  s plánem (těžba/výzkum/obrana/obchod/vyvážený/vypnuto). Sám zařazuje
+  jen stavby podle polí, energie
   a denního limitu, jeden slot fronty nechává hráči a nikdy neutratí
   pod nastavenou rezervu Naquadahu/Trinia. Výzkum může automaticky
   pokračovat zvolenou větví. Přehled ukazuje další krok i log akcí;
@@ -341,5 +350,5 @@ Node server (`npm start`) zůstává jen pro vývoj.
   proti chybě v přepisu. Start výzvy vyžaduje potvrzení a nabídne export
   současné hry, bez potvrzení se nic nemaže. Bez serveru nejde ověřit
   podvádění, kódy jsou pro čestné srovnání; žádné účty ani placené služby.
-- **Save:** klíč v35, migrace z v34 i starších zachová postup, export/import
+- **Save:** klíč v35.1, migrace z v35, v34 i starších zachová postup, export/import
   přenáší i objevené světy, správce a výzvu.

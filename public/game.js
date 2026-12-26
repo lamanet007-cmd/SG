@@ -1,13 +1,14 @@
 'use strict';
-/* Stellar Command v35 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
-const SAVE_KEY = 'stellar_save_v35';
+/* Stellar Command v35.1 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
+const SAVE_KEY = 'stellar_save_v35_1';
+const V35_KEY = 'stellar_save_v35';
 const V34_KEY = 'stellar_save_v34';
 const V33_KEY = 'stellar_save_v33';
 const V32_KEY = 'stellar_save_v32';
 const V31_KEY = 'stellar_save_v31';
 const V30_KEY = 'stellar_save_v30';
 const V27_KEY = 'stellar_save_v27';
-const OLD_KEYS = [V34_KEY, V33_KEY, V32_KEY, V31_KEY, V30_KEY, V27_KEY, 'stellar_save_v26', 'stellar_save_v25', 'stellar_save_v24', 'stellar_save_v23', 'stellar_save_v21', 'stellar_save_v20', 'stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
+const OLD_KEYS = [V35_KEY, V34_KEY, V33_KEY, V32_KEY, V31_KEY, V30_KEY, V27_KEY, 'stellar_save_v26', 'stellar_save_v25', 'stellar_save_v24', 'stellar_save_v23', 'stellar_save_v21', 'stellar_save_v20', 'stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
 let state = null;
 let gameConfig = null;
 let tickHandle = null;
@@ -22,7 +23,8 @@ const ui = {
   armyTab: 'units', expeditionShips: 2, expeditionHeroId: '', reinforceFleetId: 1, reinforceTargetId: null,
   researchTab: 'tree', projectInvest: 5,
   shieldEnergy: 40, droneQty: 10, icarusChargeQty: 100, destinySupplyQty: 1,
-  challengeCodeInput: '', resultCodeInput: '', comparedResult: null
+  challengeCodeInput: '', resultCodeInput: '', comparedResult: null,
+  bulkUnit: 'infantry', bulkQty: 20, bulkPlanetId: 'all'
 };
 const $ = id => document.getElementById(id);
 const fmt = n => Math.floor(Number(n) || 0).toLocaleString('cs-CZ');
@@ -1967,9 +1969,9 @@ function renderBuildings() {
   const govStatus = GameCore.governorStatus(state);
   const govRow = govStatus.rows.find(r => r.planetId === planet.id);
   const gov = card(c, 'Správce planety ' + planet.name);
-  add(gov, node('p', 'muted', 'Správce sám zařazuje stavby (a u armádního/vyváženého plánu výrobu) ' +
-    'podle polí, energie a denního limitu. Nikdy neutratí pod rezervu, jeden slot fronty nechává tobě ' +
-    'a nikdy neřeší diplomacii, útoky ani rozhodnutí. Kdykoli ho vypni nebo stav ručně.'));
+  add(gov, node('p', 'muted', 'Správce sám zařazuje jen stavby podle polí, energie a denního limitu. ' +
+    'Armádu správce nevyrábí – jednotky si hromadně zařadíš v záložce Armáda. Nikdy neutratí pod rezervu, ' +
+    'jeden slot fronty nechává tobě a nikdy neřeší diplomacii, útoky ani rozhodnutí. Kdykoli ho vypni nebo stav ručně.'));
   chips(gov, Object.keys(GameCore.GOVERNOR_PLANS).map(k => ({
     label: GameCore.GOVERNOR_PLANS[k].name, value: k
   })), govRow ? govRow.plan : 'off', plan => {
@@ -2425,12 +2427,50 @@ function renderArmy() {
   row(head, 'Žold', fmt1(GameCore.upkeepPerMinute(state)) + ' Naq / min');
   row(head, 'Morálka', fmt(state.morale) + ' %');
   if (state.unitQueue.length) {
-    state.unitQueue.forEach((item, i) => {
-      liveText(head, '', () => (i === 0 ? 'Vyrábí se: ' : 'Ve frontě: ') + item.amount + '× ' +
-        GameCore.unitName(state, item.unit) + ' – zbývá ' + fmtTime(item.remainingSec));
+    state.unitQueue.forEach(item => {
+      const planet = item.planetId ? state.planets.find(pl => pl.id === item.planetId) : null;
+      liveText(head, '', () => 'Výroba: ' + item.amount + '× ' +
+        GameCore.unitName(state, item.unit) + (planet ? ' (' + planet.name + ')' : '') +
+        ' – zbývá ' + fmtTime(item.remainingSec));
       liveProgress(head, () => 1 - item.remainingSec / Math.max(1, item.totalSec));
     });
   }
+
+  /* v35.1 Hromadná výroba: náhled ceny/kapacity/žoldu/času, jedno potvrzení. */
+  const bulk = card(c, 'Hromadná výroba');
+  add(bulk, node('p', 'muted', 'Správce budov armádu nevyrábí. Tady zařadíš celou dávku najednou, ' +
+    'rozdělenou mezi vhodné planety, nebo na jednu vybranou. Nic se nezařadí částečně.'));
+  chips(bulk, GameCore.UNIT_KEYS.map(key => ({
+    label: GameCore.unitName(state, key), value: key
+  })), ui.bulkUnit, key => { ui.bulkUnit = key; ui.bulkPlanetId = 'all'; renderArmy(); });
+  const bulkDef = GameCore.UNITS[ui.bulkUnit];
+  const bulkRow = add(bulk, node('div', 'row'));
+  add(bulkRow, node('span', '', 'Množství'));
+  add(bulkRow, stepper(ui.bulkQty, ui.bulkUnit === 'infantry' ? 5 : 1, 1, 500,
+    v => { ui.bulkQty = v; renderArmy(); }, ' ks'));
+  chips(bulk, [10, 25, 50, 100].map(n => ({ label: n + ' ks', value: n })),
+    ui.bulkQty, n => { ui.bulkQty = n; renderArmy(); });
+  const suitable = GameCore.bulkSuitablePlanets(state, ui.bulkUnit);
+  chips(bulk, [{ label: 'Rozdělit mezi planety', value: 'all' }]
+    .concat(suitable.map(pl => ({ label: pl.name, value: pl.id }))),
+    ui.bulkPlanetId, id => { ui.bulkPlanetId = id; renderArmy(); });
+  const quote = GameCore.bulkRecruitQuote(state, ui.bulkUnit, ui.bulkQty, ui.bulkPlanetId);
+  row(bulk, 'Celková cena', fmt(quote.cost.naquadah) + ' Naq / ' + fmt(quote.cost.trinium) + ' Tri');
+  if (quote.capacity) row(bulk, 'Kapacita (' + (bulkDef.cap === 'barracks' ? 'kasárny' : 'loděnice') + ')',
+    quote.capacity.used + ' / ' + quote.capacity.cap + ' · volno ' + quote.capacity.free);
+  row(bulk, 'Žold navíc', '+' + fmt1(quote.upkeepPerMinute) + ' Naq / min');
+  row(bulk, 'Dokončení celé dávky za', fmtTime(quote.finishSec));
+  if (quote.distribution.length)
+    add(bulk, node('p', 'muted', 'Rozdělení: ' +
+      quote.distribution.map(d => d.name + ' ' + d.amount + '×').join(', ') + '.'));
+  if (!quote.ok) add(bulk, node('p', 'locked-text', quote.reason));
+  const bulkBtn = button('Zařadit ' + ui.bulkQty + '× ' + GameCore.unitName(state, ui.bulkUnit) +
+    ' (' + fmt(quote.cost.naquadah) + ' Naq / ' + fmt(quote.cost.trinium) + ' Tri)', () => {
+    const r = GameCore.bulkRecruit(state, ui.bulkUnit, ui.bulkQty, ui.bulkPlanetId);
+    runAction(r, r.ok ? r.text : '');
+  }, 'primary');
+  bulkBtn.disabled = !quote.ok;
+  add(bulk, bulkBtn);
 
   const recruit = card(c, 'Budovat jednotky');
   GameCore.UNIT_KEYS.forEach(key => {

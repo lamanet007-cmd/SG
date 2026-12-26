@@ -1,5 +1,5 @@
 'use strict';
-/* Stellar Command v35 – čisté herní jádro (prohlížeč i Node testy).
+/* Stellar Command v35.1 – čisté herní jádro (prohlížeč i Node testy).
    AI běží offline v prohlížeči, žádný server ani placené API. */
 (function (root, factory) {
   const api = factory();
@@ -7,7 +7,7 @@
   if (root) root.GameCore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
 
-  const VERSION = 'v35';
+  const VERSION = 'v35.1';
   const UNIT_KEYS = ['infantry', 'universal', 'ship', 'capital'];
   const BUILDING_KEYS = ['mineNaquadah', 'mineTrinium', 'powerPlant', 'housing', 'barracks', 'shipyard', 'researchLab', 'stargate', 'zpmReactor', 'warehouse', 'shieldGenerator', 'ancientArchive', 'defensePlatform'];
   const LEGACY_RESEARCH_KEYS = ['weapons', 'shields', 'hyperdrive', 'urbanization', 'mining'];
@@ -1432,7 +1432,16 @@
       energy:planetEnergy(planet), fields:planetFields(planet) };
   }
 
-  function recruitUnit(state, key, amount) {
+  function recruitCost(state, key, amount) {
+    const doctrineCost = doctrineOf(state) === 'scientific' ? 1.1 : 1;
+    return { naquadah:Math.ceil(UNITS[key].costN * amount * doctrineCost),
+             trinium:Math.ceil(UNITS[key].costT * amount * doctrineCost) };
+  }
+  function recruitTimeFor(state, key, amount) {
+    return Math.max(5, Math.round(UNITS[key].timeSec * amount /
+      (1 + heroBonuses(state).recruitSpeed + techEffects(state).recruitSpeed + militarySpecBonus(state))));
+  }
+  function recruitUnit(state, key, amount, opts) {
     const unit = UNITS[key]; amount = Math.floor(num(amount));
     if (!unit || amount < 1 || amount > 50) return { ok:false, reason:'Neplatný počet jednotek.' };
     if (!isUnitUnlocked(state, key))
@@ -1441,14 +1450,111 @@
     const capKey = unit.cap;
     const used = UNIT_KEYS.filter(k => UNITS[k].cap === capKey).reduce((s,k) => s + totalUnits(state,k), 0);
     if (used + amount > cap[capKey]) return { ok:false, reason:'Nedostatečná kapacita (' + (capKey === 'barracks' ? 'kasárny' : 'loděnice') + ' ' + used + '/' + cap[capKey] + ').' };
-    const doctrineCost = doctrineOf(state) === 'scientific' ? 1.1 : 1;
-    const costN = Math.ceil(unit.costN * amount * doctrineCost), costT = Math.ceil(unit.costT * amount * doctrineCost);
-    if (state.resources.naquadah < costN || state.resources.trinium < costT) return { ok:false, reason:'Nedostatek surovin.' };
+    const cost = recruitCost(state, key, amount);
+    if (state.resources.naquadah < cost.naquadah || state.resources.trinium < cost.trinium) return { ok:false, reason:'Nedostatek surovin.' };
     if (state.unitQueue.length >= 10) return { ok:false, reason:'Fronta výroby je plná.' };
-    state.resources.naquadah -= costN; state.resources.trinium -= costT;
-    const recruitTime = Math.max(5, Math.round(unit.timeSec * amount / (1 + heroBonuses(state).recruitSpeed + techEffects(state).recruitSpeed + militarySpecBonus(state))));
-    state.unitQueue.push({ unit:key, amount, remainingSec: recruitTime, totalSec: recruitTime });
+    const planetId = opts && opts.planetId ? opts.planetId : null;
+    if (planetId) {
+      const planet = playerPlanets(state).find(pl => pl.id === planetId);
+      if (!planet || (planet.buildings[unit.cap] || 0) < 1)
+        return { ok:false, reason:'Planeta nemá ' + (unit.cap === 'barracks' ? 'kasárny' : 'loděnici') + ' pro tuto jednotku.' };
+    }
+    state.resources.naquadah -= cost.naquadah; state.resources.trinium -= cost.trinium;
+    const recruitTime = recruitTimeFor(state, key, amount);
+    state.unitQueue.push({ unit:key, amount, remainingSec: recruitTime, totalSec: recruitTime, planetId });
     return { ok:true };
+  }
+
+  /* v35.1 Hromadná výroba v Armádě: náhled i zařazení celé dávky najednou.
+     Rozdělení mezi vhodné planety váží úrovní kasáren/loděnice; každá planeta
+     má vlastní výrobní frontu, takže dávky běží souběžně. */
+  function bulkSuitablePlanets(state, key) {
+    const unit = UNITS[key];
+    if (!unit) return [];
+    return playerPlanets(state).filter(pl => (pl.buildings[unit.cap] || 0) >= 1);
+  }
+  function bulkDistribution(state, key, amount, planetId) {
+    const unit = UNITS[key];
+    let planets = bulkSuitablePlanets(state, key);
+    if (planetId && planetId !== 'all') planets = planets.filter(pl => pl.id === planetId);
+    if (!planets.length) return [];
+    const weights = planets.map(pl => Math.max(1, pl.buildings[unit.cap] || 0));
+    const totalWeight = weights.reduce((a, b) => a + b, 0);
+    const raw = weights.map(w => amount * w / totalWeight);
+    const amounts = raw.map(x => Math.floor(x));
+    let rest = amount - amounts.reduce((a, b) => a + b, 0);
+    raw.map((x, i) => [x - amounts[i], i]).sort((a, b) => b[0] - a[0])
+      .forEach(pair => { if (rest > 0) { amounts[pair[1]]++; rest--; } });
+    return planets.map((pl, i) => ({ planetId:pl.id, name:pl.name, amount:amounts[i] }))
+      .filter(x => x.amount > 0);
+  }
+  function bulkRecruitQuote(state, key, amount, planetId) {
+    const unit = UNITS[key];
+    amount = Math.floor(num(amount));
+    const base = { unit:key, amount, planetId:planetId || 'all', distribution:[],
+      cost:{ naquadah:0, trinium:0 }, upkeepPerMinute:0, finishSec:0, queueItems:0, maxAmount:0 };
+    if (!unit || amount < 1 || amount > 500)
+      return { ...base, ok:false, reason:'Počet musí být 1 až 500.' };
+    if (!isUnitUnlocked(state, key))
+      return { ...base, ok:false, reason:'Jednotka je zamčená. Nejdřív vyzkoumej ' + TECH_BY_ID[unit.requiresTech].name + '.' };
+    const suitable = bulkSuitablePlanets(state, key);
+    if (planetId && planetId !== 'all' && !suitable.some(pl => pl.id === planetId))
+      return { ...base, ok:false, reason:'Vybraná planeta nemá ' + (unit.cap === 'barracks' ? 'kasárny' : 'loděnici') + ' pro tuto jednotku.' };
+    if (!suitable.length)
+      return { ...base, ok:false, reason:'Žádná tvá planeta nemá ' + (unit.cap === 'barracks' ? 'kasárny' : 'loděnici') + '. Postav je ve Stavbách.' };
+    const cap = unitCapacity(state);
+    const used = UNIT_KEYS.filter(k => UNITS[k].cap === unit.cap)
+      .reduce((sum, k) => sum + totalUnits(state, k), 0);
+    const capFree = Math.max(0, cap[unit.cap] - used);
+    const per = recruitCost(state, key, 1);
+    const resourceMax = Math.min(
+      per.naquadah > 0 ? Math.floor(state.resources.naquadah / per.naquadah) : 500,
+      per.trinium > 0 ? Math.floor(state.resources.trinium / per.trinium) : 500);
+    const slotsFree = Math.max(0, 10 - state.unitQueue.length);
+    let maxAmount = Math.min(500, capFree, resourceMax);
+    /* Fronta: dávka se dělí na položky po max 50 ks na planetu. */
+    while (maxAmount > 0) {
+      const items = bulkDistribution(state, key, maxAmount, planetId)
+        .reduce((sum, d) => sum + Math.ceil(d.amount / 50), 0);
+      if (items <= slotsFree) break;
+      maxAmount--;
+    }
+    const distribution = bulkDistribution(state, key, amount, planetId).map(d => {
+      const backlog = state.unitQueue.filter(q => q.planetId === d.planetId)
+        .reduce((sum, q) => sum + num(q.remainingSec), 0);
+      return { ...d, finishSec: backlog + recruitTimeFor(state, key, d.amount) };
+    });
+    const quote = { ...base, distribution, cost:recruitCost(state, key, amount),
+      upkeepPerMinute: amount * unit.upkeep * techEffects(state).upkeepFactor,
+      finishSec: distribution.reduce((m, d) => Math.max(m, d.finishSec), 0),
+      queueItems: distribution.reduce((sum, d) => sum + Math.ceil(d.amount / 50), 0),
+      capacity:{ used, cap:cap[unit.cap], free:capFree }, maxAmount };
+    if (amount > capFree)
+      return { ...quote, ok:false, reason:'Nedostatečná kapacita (' + used + '/' + cap[unit.cap] +
+        '). Maximum je ' + maxAmount + ' ks.' };
+    if (amount > resourceMax)
+      return { ...quote, ok:false, reason:'Nedostatek surovin. Maximum je ' + maxAmount + ' ks.' };
+    if (quote.queueItems > slotsFree)
+      return { ...quote, ok:false, reason:'Fronta výroby nemá dost volných míst (' + slotsFree +
+        '). Maximum je ' + maxAmount + ' ks.' };
+    return { ...quote, ok:true, reason:'' };
+  }
+  function bulkRecruit(state, key, amount, planetId) {
+    const quote = bulkRecruitQuote(state, key, amount, planetId);
+    if (!quote.ok) return { ok:false, reason:quote.reason, maxAmount:quote.maxAmount };
+    state.resources.naquadah -= quote.cost.naquadah;
+    state.resources.trinium -= quote.cost.trinium;
+    quote.distribution.forEach(d => {
+      let left = d.amount;
+      while (left > 0) {
+        const chunk = Math.min(50, left);
+        const time = recruitTimeFor(state, key, chunk);
+        state.unitQueue.push({ unit:key, amount:chunk, remainingSec:time, totalSec:time, planetId:d.planetId });
+        left -= chunk;
+      }
+    });
+    return { ok:true, quote, text:'Hromadná výroba zařazena: ' + quote.amount + '× ' + unitName(state, key) +
+      ' (' + quote.distribution.map(d => d.name + ' ' + d.amount + '×').join(', ') + ').' };
   }
 
   function deployUnit(state, unit, amount, fleetId, direction) {
@@ -2872,19 +2978,28 @@
       }
     });
 
-    /* Fronta výroby jednotek. */
-    let leftUnits = capped;
-    while (state.unitQueue.length && leftUnits > 0) {
-      const item = state.unitQueue[0];
-      const used = Math.min(leftUnits, item.remainingSec);
-      item.remainingSec -= used; leftUnits -= used;
-      if (item.remainingSec <= 0) {
-        state.unitQueue.shift();
-        state.reserveUnits[item.unit] += item.amount;
-        gainHeroXp(state, ['governor','commander'], 12); recordAction(state, 'units', item.amount);
-        events.push('Výroba dokončena: ' + item.amount + '× ' + unitName(state, item.unit) + '.');
+    /* Fronta výroby jednotek: každá planeta (a stará globální fronta) běží souběžně. */
+    const unitLanes = {};
+    state.unitQueue.forEach(item => {
+      const lane = item.planetId || 'global';
+      (unitLanes[lane] = unitLanes[lane] || []).push(item);
+    });
+    Object.keys(unitLanes).forEach(lane => {
+      let leftUnits = capped;
+      const items = unitLanes[lane];
+      while (items.length && leftUnits > 0) {
+        const item = items[0];
+        const used = Math.min(leftUnits, item.remainingSec);
+        item.remainingSec -= used; leftUnits -= used;
+        if (item.remainingSec <= 0) {
+          items.shift();
+          state.unitQueue.splice(state.unitQueue.indexOf(item), 1);
+          state.reserveUnits[item.unit] += item.amount;
+          gainHeroXp(state, ['governor','commander'], 12); recordAction(state, 'units', item.amount);
+          events.push('Výroba dokončena: ' + item.amount + '× ' + unitName(state, item.unit) + '.');
+        }
       }
-    }
+    });
 
     /* Fronta výzkumu – běží i po zavření hry, další výzkum navazuje automaticky. */
     let leftResearch = capped;
@@ -3090,7 +3205,7 @@
   function normalizeState(config, saved, nowMs) {
     const now = nowMs || Date.now();
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return createInitialState(config, now);
-    if (![VERSION, 'v34', 'v33', 'v32.1', 'v32', 'v31.1', 'v31', 'v30', 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'].includes(saved.version)) return migrateOldSave(config, saved, now);
+    if (![VERSION, 'v35', 'v34', 'v33', 'v32.1', 'v32', 'v31.1', 'v31', 'v30', 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'].includes(saved.version)) return migrateOldSave(config, saved, now);
     const fromV20 = saved.version === 'v20';
     const state = createInitialState(config, now);
     state.raceId = raceById(saved.raceId) ? saved.raceId : null;
@@ -3200,7 +3315,7 @@
     }
     state.unitQueue = Array.isArray(saved.unitQueue)
       ? saved.unitQueue.filter(q => q && UNITS[q.unit] && num(q.remainingSec) > 0 && num(q.amount) > 0)
-          .slice(0,10).map(q => ({ unit:q.unit, amount:clamp(Math.floor(num(q.amount)),1,50), remainingSec:num(q.remainingSec), totalSec:num(q.totalSec, q.remainingSec) }))
+          .slice(0,10).map(q => ({ unit:q.unit, amount:clamp(Math.floor(num(q.amount)),1,50), remainingSec:num(q.remainingSec), totalSec:num(q.totalSec, q.remainingSec), planetId: state.planets.some(pl => pl.id === q.planetId) ? q.planetId : null }))
       : [];
     state.aiFactions = Array.isArray(saved.aiFactions)
       ? saved.aiFactions.filter(f => f && raceById(f.raceId) && f.raceId !== state.raceId)
@@ -5775,14 +5890,14 @@
     off:{ name:'Vypnuto', desc:'Správce nic nedělá.' },
     mining:{ name:'Těžba', desc:'Doly, sklad, bydlení a brána.' },
     research:{ name:'Výzkum', desc:'Laboratoře a zázemí pro vědu.' },
-    army:{ name:'Armáda', desc:'Kasárny, loděnice, obrana a výroba jednotek.' },
+    defense:{ name:'Obrana', desc:'Kasárny, loděnice a obranné budovy. Armádu správce nevyrábí.' },
     trade:{ name:'Obchod', desc:'Sklady, bydlení a produkce pro trasy.' },
-    balanced:{ name:'Vyvážený', desc:'Od všeho trochu podle nejnižších úrovní.' }
+    balanced:{ name:'Vyvážený', desc:'Od všeho trochu podle nejnižších úrovní. Armádu správce nevyrábí.' }
   };
   const GOVERNOR_PRIORITY = {
     mining:['powerPlant','mineNaquadah','mineTrinium','warehouse','housing','stargate','researchLab'],
     research:['powerPlant','researchLab','housing','warehouse','mineNaquadah','mineTrinium','ancientArchive','stargate'],
-    army:['powerPlant','barracks','shipyard','defensePlatform','housing','mineNaquadah','mineTrinium','warehouse'],
+    defense:['powerPlant','barracks','shipyard','defensePlatform','housing','mineNaquadah','mineTrinium','warehouse'],
     trade:['warehouse','housing','mineNaquadah','mineTrinium','powerPlant','stargate','researchLab'],
     balanced:['powerPlant','housing','mineNaquadah','mineTrinium','researchLab','barracks','shipyard','warehouse','stargate']
   };
@@ -5794,6 +5909,8 @@
     const g = state.governors;
     if (!g.planets || typeof g.planets !== 'object') g.planets = {};
     Object.keys(g.planets).forEach(id => {
+      /* v35.1: starý plán armáda se převede na obranné budovy, jednotky už správce nevyrábí. */
+      if (g.planets[id] === 'army') g.planets[id] = 'defense';
       if (!GOVERNOR_PLANS[g.planets[id]] || g.planets[id] === 'off' ||
           !state.planets.some(pl => pl.id === id)) delete g.planets[id];
     });
@@ -5801,7 +5918,7 @@
     g.reserveNaquadah = clamp(Math.round(num(g.reserveNaquadah, 500)), 0, 1000000);
     g.reserveTrinium = clamp(Math.round(num(g.reserveTrinium, 300)), 0, 1000000);
     g.timerSec = clamp(num(g.timerSec), 0, 3600);
-    g.log = Array.isArray(g.log) ? g.log.filter(x => x && typeof x === 'object').slice(0, 20)
+    g.log = Array.isArray(g.log) ? g.log.filter(x => x && typeof x === 'object' && !/zařadil výrobu/.test(String(x.text || ''))).slice(0, 20)
       .map(x => ({ time:num(x.time, Date.now()), text:String(x.text || '').slice(0, 220) })) : [];
     return g;
   }
@@ -5813,6 +5930,7 @@
     const planet = state.planets.find(pl => pl.id === planetId);
     if (!planet || (planet.status !== 'home' && planet.status !== 'owned'))
       return { ok:false, reason:'Správce lze nastavit jen na tvé planetě.' };
+    if (plan === 'army') plan = 'defense';
     if (!GOVERNOR_PLANS[plan]) return { ok:false, reason:'Neznámý plán správce.' };
     const g = ensureGovernors(state);
     if (plan === 'off') delete g.planets[planetId];
@@ -5882,29 +6000,6 @@
           actions.push(text); governorLog(state, text);
         }
       });
-      /* Výroba jednotek: jen armádní/vyvážený plán, jeden dávkový krok za minutu. */
-      const armyPlanet = playerPlanets(state).find(pl => ['army','balanced'].includes(governorPlanOf(state, pl.id)));
-      if (armyPlanet && state.unitQueue.length < 3) {
-        const candidates = [
-          { unit:'ship', amount:1, need:'shipyard' },
-          { unit:'universal', amount:2, need:'shipyard' },
-          { unit:'infantry', amount:5, need:'barracks' }
-        ].filter(c => (armyPlanet.buildings[c.need] || 0) >= 1 && isUnitUnlocked(state, c.unit));
-        for (const c of candidates) {
-          const doctrineCost = doctrineOf(state) === 'scientific' ? 1.1 : 1;
-          const cost = { naquadah:Math.ceil(UNITS[c.unit].costN * c.amount * doctrineCost),
-                         trinium:Math.ceil(UNITS[c.unit].costT * c.amount * doctrineCost) };
-          if (!governorCanAfford(state, cost)) continue;
-          const r = recruitUnit(state, c.unit, c.amount);
-          if (r.ok) {
-            acted = true;
-            const text = 'Správce (' + armyPlanet.name + ') zařadil výrobu ' + c.amount + '× ' +
-              unitName(state, c.unit) + '.';
-            actions.push(text); governorLog(state, text);
-            break;
-          }
-        }
-      }
       /* Výzkum: jen když fronta stojí, bez fragmentových technologií. */
       if (g.researchBranch !== 'off' && !(state.researchQueue || []).length && labLevels(state) >= 1) {
         const candidates = TECHS.filter(def => def.branch === g.researchBranch && !def.costF &&
@@ -6078,7 +6173,7 @@
       return { ok: false, reason: 'Soubor/kód není platný JSON. Uložená hra zůstala beze změny.' };
     }
     const saved = data && data.app === 'stellar-command' && data.state ? data.state : data;
-    const known = [VERSION, 'v34', 'v33', 'v32.1', 'v32', 'v31.1', 'v31', 'v30', 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'];
+    const known = [VERSION, 'v35', 'v34', 'v33', 'v32.1', 'v32', 'v31.1', 'v31', 'v30', 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'];
     if (!saved || typeof saved !== 'object' || Array.isArray(saved) || !known.includes(saved.version) ||
         !Array.isArray(saved.planets) || !saved.planets.length ||
         !saved.resources || typeof saved.resources !== 'object' ||
@@ -6110,7 +6205,7 @@
     effectiveLabLevels, aiBuildStep, researchCost, applyResearch, enqueueResearch, cancelResearch,
     researchLevel, projectedResearchLevel, hasTech, hasRaceTech, techEffects, techStatus,
     techMissingPrereq, sciencePerMinute, labLevels, isUnitUnlocked, isBuildingUnlocked, aiResearchTotal,
-    recruitUnit, deployUnit, colonizeCost, colonizePlanet, scoutPlanet, scoutCost, attackPlanet,
+    recruitUnit, bulkRecruit, bulkRecruitQuote, bulkSuitablePlanets, deployUnit, colonizeCost, colonizePlanet, scoutPlanet, scoutCost, attackPlanet,
     MISSION_TYPES, RISK_LABEL, planetCoords, distanceBetween, travelQuote, missionQuote,
     launchReinforce, launchExpedition, expeditionShipsAvailable, recallMission,
     missionTargetCoords, missionProgress, homePlanet, distanceFromHome, planetList, radarPowerKnown, ensureAnomalies, processMissions,
