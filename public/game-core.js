@@ -1,5 +1,5 @@
 'use strict';
-/* Stellar Command v34 – čisté herní jádro (prohlížeč i Node testy).
+/* Stellar Command v35 – čisté herní jádro (prohlížeč i Node testy).
    AI běží offline v prohlížeči, žádný server ani placené API. */
 (function (root, factory) {
   const api = factory();
@@ -7,7 +7,7 @@
   if (root) root.GameCore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
 
-  const VERSION = 'v34';
+  const VERSION = 'v35';
   const UNIT_KEYS = ['infantry', 'universal', 'ship', 'capital'];
   const BUILDING_KEYS = ['mineNaquadah', 'mineTrinium', 'powerPlant', 'housing', 'barracks', 'shipyard', 'researchLab', 'stargate', 'zpmReactor', 'warehouse', 'shieldGenerator', 'ancientArchive', 'defensePlatform'];
   const LEGACY_RESEARCH_KEYS = ['weapons', 'shields', 'hyperdrive', 'urbanization', 'mining'];
@@ -322,7 +322,7 @@
     }));
   }
 
-  function createInitialState(config, nowMs) {
+  function createInitialState(config, nowMs, opts) {
     const cfg = config && typeof config === 'object' ? config : DEFAULT_CONFIG;
     const start = cfg.startingResources || DEFAULT_CONFIG.startingResources;
     const now = nowMs || Date.now();
@@ -348,9 +348,11 @@
       anomalies:[],
       ageSec:0, aiTimerSec:0, lastTickAt:now, createdAt:now, messageSeq:1,
       ...defaultV30(now),
-      galaxy:defaultGalaxy(), season:defaultSeason(now, 1)
+      galaxy:defaultGalaxy(), season:defaultSeason(now, 1),
+      worldSeed: sanitizeSeed(opts && opts.seed, now),
+      exploration:defaultExploration(), governors:defaultGovernors(), challenge:null
     };
-    ensureAnomalies(state);
+    ensureAnomalies(state, opts && opts.seed ? seededRng(state.worldSeed ^ 0x9e3779b9) : undefined);
     registerNewRaces(state);
     return state;
   }
@@ -1467,7 +1469,7 @@
   const RACE_SPEED = { travelers:1.25, asgard:1.15, ancient:1.15, replicator:1.1,
     wraith:1.05, tokra:1.05, nox:0.9, goauld:0.95 };
   const MISSION_TYPES = { attack:'Útok', scout:'Průzkum', colonize:'Kolonizace',
-    expedition:'Expedice', reinforce:'Posila' };
+    expedition:'Expedice', reinforce:'Posila', probe:'Sonda do sektoru' };
   const ANOMALY_TEMPLATES = DEFAULT_CONFIG.anomalies;
   const RISK_LABEL = { low:'nízké', medium:'střední', high:'vysoké' };
 
@@ -1782,7 +1784,7 @@
   }
 
   function missionTargetCoords(state, mission) {
-    if (mission.type === 'expedition')
+    if (mission.type === 'expedition' || mission.type === 'probe')
       return { x:num(mission.targetX, 50), y:num(mission.targetY, 34), galaxy:mission.targetGalaxy || '' };
     return planetCoords(state, mission.targetId);
   }
@@ -1962,6 +1964,10 @@
     pushMissionHistory(state, { type:'expedition', title, text, losses, loot, won });
     pushMessage(state, null, title, text, won ? 'event' : 'warning');
     events.push(text);
+    if (won && rng() < 0.30) {
+      const found = discoverNextSector(state, mission.targetGalaxy, events, 'expedice u ' + name);
+      if (found) text += ' Expedice navíc odhalila nový sektor ' + found.name + ' (Planety → Nové světy).';
+    }
     if (won && rng() < 0.08 && num(state.newRaceCooldownSec) <= 0) {
       const neutral = state.planets.filter(pl => pl.status === 'neutral');
       if (neutral.length) {
@@ -1975,6 +1981,14 @@
     const planet = state.planets.find(p => p.id === mission.targetId);
     if (mission.type === 'attack') { resolveAttackArrival(state, mission, rng, events); return 'return'; }
     if (mission.type === 'expedition') { resolveExpeditionArrival(state, mission, rng, events); return 'return'; }
+    if (mission.type === 'probe') {
+      const sector = SECTORS.find(x => x.id === mission.sectorId);
+      if (sector) {
+        const found = discoverSector(state, sector.id, events, 'průzkumná sonda');
+        if (!found) events.push('Sonda dorazila do sektoru ' + sector.name + ', ten už je ale zmapovaný.');
+      }
+      return 'return';
+    }
     if (mission.type === 'scout') {
       if (planet) {
         planet.scouted = true;
@@ -2906,6 +2920,7 @@
     processNewRaces(state, capped, rng, events);
     processV30(state, capped, typeof rng === 'function' ? rng : Math.random, events);
     processGalaxy(state, capped, typeof rng === 'function' ? rng : Math.random, events, now);
+    processGovernors(state, capped, events, now);
 
     /* AI tah každou minutu, offline strop 1 hodina. */
     state.aiTimerSec += Math.min(elapsed, AI_OFFLINE_CAP_SEC);
@@ -3075,7 +3090,7 @@
   function normalizeState(config, saved, nowMs) {
     const now = nowMs || Date.now();
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return createInitialState(config, now);
-    if (![VERSION, 'v33', 'v32.1', 'v32', 'v31.1', 'v31', 'v30', 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'].includes(saved.version)) return migrateOldSave(config, saved, now);
+    if (![VERSION, 'v34', 'v33', 'v32.1', 'v32', 'v31.1', 'v31', 'v30', 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'].includes(saved.version)) return migrateOldSave(config, saved, now);
     const fromV20 = saved.version === 'v20';
     const state = createInitialState(config, now);
     state.raceId = raceById(saved.raceId) ? saved.raceId : null;
@@ -3121,6 +3136,36 @@
     state.planets = templates.map(t => sanitizePlanet(
       { ...t, ownerRaceId: (PLANETS.find(p => p.id === t.id) || {}).owner || null },
       Array.isArray(saved.planets) ? saved.planets.find(p => p && p.id === t.id) : null));
+    /* v35: procedurální planety z objevených sektorů (strop, dedup, validace). */
+    if (Array.isArray(saved.planets)) {
+      const seenGen = new Set(state.planets.map(pl => pl.id));
+      saved.planets.filter(pl => pl && typeof pl.id === 'string' && pl.id.startsWith('gen-') && !seenGen.has(pl.id))
+        .slice(0, GENERATED_PLANET_MAX).forEach(pl => {
+          seenGen.add(pl.id);
+          const galaxy = ['Mléčná dráha','Pegasus','Ida'].includes(pl.galaxy) ? pl.galaxy : 'Mléčná dráha';
+          const type = PLANET_TYPES.includes(pl.type) ? pl.type : 'lesní';
+          const bonus = {};
+          ['mining','research','army','population','morale'].forEach(k => {
+            if (pl.bonus && Number.isFinite(pl.bonus[k])) bonus[k] = clamp(num(pl.bonus[k]), 0.8, 1.5);
+          });
+          const template = { id:pl.id.slice(0, 40), x:clamp(num(pl.x, 50), 2, 98), y:clamp(num(pl.y, 34), 4, 64),
+            galaxy, sector: typeof pl.sector === 'string' ? pl.sector.slice(0, 40) : 'Neznámý sektor',
+            name: typeof pl.name === 'string' && pl.name ? pl.name.slice(0, 40) : 'Neznámý svět',
+            type, bonus, desc: typeof pl.desc === 'string' ? pl.desc.slice(0, 160) : 'Nově objevený svět.',
+            defensePower:clamp(Math.round(num(pl.defensePower, 90)), 0, 100000),
+            population:clamp(num(pl.population, 12), 0, 10000),
+            status:'neutral', ownerRaceId:null, scouted:false,
+            buildings:defaultBuildings(false), buildQueue:[], buildsToday:0, buildDay:'',
+            garrison:emptyUnits(), labSpec:null, labSpecCooldownSec:0,
+            spec:specForPlanetType(type), specCooldownSec:0, generated:true,
+            sectorId: SECTORS.some(x => x.id === pl.sectorId) ? pl.sectorId : null };
+          const clean = sanitizePlanet(template, pl);
+          clean.generated = true; clean.sectorId = template.sectorId;
+          clean.x = template.x; clean.y = template.y; clean.galaxy = galaxy;
+          clean.sector = template.sector; clean.type = type; clean.bonus = bonus;
+          state.planets.push(clean);
+        });
+    }
     RESEARCH_KEYS.forEach(k => {
       if (saved.research && saved.research[k])
         state.research[k].level = clamp(Math.floor(num(saved.research[k].level)), 0, TECH_BY_ID[k].maxLevel);
@@ -3229,6 +3274,7 @@
             strategyId: STRATEGIES.some(s => s.id === m.strategyId) ? m.strategyId : null,
             heroId: typeof m.heroId === 'string' ? m.heroId.slice(0,60) : null,
             anomalyId: m.anomalyId ? Math.floor(num(m.anomalyId)) : null,
+            sectorId: typeof m.sectorId === 'string' ? m.sectorId.slice(0, 40) : null,
             anomalyName: m.anomalyName ? String(m.anomalyName).slice(0,60) : null,
             risk: RISK_LABEL[m.risk] ? m.risk : null,
             targetX:clamp(num(m.targetX,50),0,100), targetY:clamp(num(m.targetY,34),0,68),
@@ -3238,7 +3284,7 @@
             totalSec:clamp(Math.round(num(m.totalSec, m.travelSec || 300)),30,86400),
             remainingSec:clamp(Math.round(num(m.remainingSec, m.travelSec || 300)),1,86400),
             fuel:clamp(Math.round(num(m.fuel)),0,100000) }))
-          .filter(m => m.type === 'expedition' || m.targetId)
+          .filter(m => m.type === 'expedition' || m.type === 'probe' || m.targetId)
       : [];
     state.aiMissions = Array.isArray(saved.aiMissions)
       ? saved.aiMissions.filter(m => m && raceById(m.raceId) && ['colonize','conquer'].includes(m.type)
@@ -3339,10 +3385,17 @@
     state.lastTickAt = num(saved.lastTickAt, now) || now;
     state.createdAt = num(saved.createdAt, now) || now;
     ['difficulty','nextDifficulty','settings','stats','tasks','milestonesClaimed',
-     'achievementsClaimed','equipmentInventory','event','buffs','victory','ngPlus','notificationSeen','galaxy','season']
+     'achievementsClaimed','equipmentInventory','event','buffs','victory','ngPlus','notificationSeen','galaxy','season','worldSeed','exploration','governors','challenge']
       .forEach(k => { if (saved[k] !== undefined) state[k] = saved[k]; });
     ensureV30(state, now);
     ensureGalaxy(state); ensureSeason(state, now);
+    ensureExploration(state); ensureGovernors(state); ensureChallenge(state);
+    if (!state.pendingSecession && saved.pendingSecession && typeof saved.pendingSecession === 'object' &&
+        state.planets.some(pl => pl.id === saved.pendingSecession.planetId) &&
+        saved.pendingSecession.planetId !== 'atlantis' && num(saved.pendingSecession.remainingSec) > 0)
+      state.pendingSecession = { planetId:saved.pendingSecession.planetId,
+        remainingSec:clamp(Math.round(num(saved.pendingSecession.remainingSec)), 1, 86400),
+        reason: typeof saved.pendingSecession.reason === 'string' ? saved.pendingSecession.reason.slice(0,60) : 'nespokojenost' };
     return state;
   }
 
@@ -5153,6 +5206,7 @@
     next.settings = clone(state.settings);
     next.achievementsClaimed = clone(state.achievementsClaimed);
     next.ngPlus = state.ngPlus || 0;
+    next.worldSeed = sanitizeSeed((state.worldSeed ^ Math.imul(s.number + 1, 2654435761)) >>> 0, now);
     next.season = defaultSeason(now, s.number + 1, s.legacy);
     next.season.history = clone(s.history);
     const startLvl = clamp(Math.floor(num(s.legacy.perks.start)), 0, LEGACY_PERK_MAX);
@@ -5537,6 +5591,483 @@
     if (state.season.mode === 'season' && nowMs && nowMs >= state.season.endsAtMs)
       finishSeason(state, nowMs, events);
   }
+
+  /* ---------- v35: Nové světy + Správci + Výzvy bez serveru ----------
+     B: mlha a procedurální sektory ze seedu savu (strop 9 sektorů / 18 planet).
+     C: guvernéři staví/vyrábějí/zkoumají podle plánu a rezervy, nikdy diplomacie/útoky.
+     D: kódy výzvy a výsledku s kontrolním součtem, bez účtů a serveru. */
+  const GENERATED_PLANET_MAX = 18;
+  const PLANET_TYPES = ['těžební','průmyslová','pouštní','vojenská','výzkumná','oceánská','zemědělská','lesní','posvátná'];
+  const SECTORS = [
+    { id:'mw-aurelia', galaxy:'Mléčná dráha', name:'Sektor Aurelia', x:12, y:56, risk:'low' },
+    { id:'mw-kael', galaxy:'Mléčná dráha', name:'Sektor Kael', x:56, y:62, risk:'medium' },
+    { id:'mw-veyra', galaxy:'Mléčná dráha', name:'Sektor Veyra', x:94, y:58, risk:'high' },
+    { id:'peg-lantea-edge', galaxy:'Pegasus', name:'Lantejský okraj', x:10, y:52, risk:'low' },
+    { id:'peg-genii-deep', galaxy:'Pegasus', name:'Hlubina Genii', x:48, y:60, risk:'medium' },
+    { id:'peg-wraith-reach', galaxy:'Pegasus', name:'Dosah Wraithů', x:92, y:54, risk:'high' },
+    { id:'ida-asgard-shade', galaxy:'Ida', name:'Stín Asgardů', x:14, y:58, risk:'low' },
+    { id:'ida-deep', galaxy:'Ida', name:'Hlubina Idy', x:52, y:62, risk:'medium' },
+    { id:'ida-replicator', galaxy:'Ida', name:'Replikátorský okraj', x:90, y:56, risk:'high' }
+  ];
+  function hashString(str) {
+    let h = 2166136261 >>> 0;
+    const text = String(str || '');
+    for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+    return h >>> 0;
+  }
+  function sanitizeSeed(value, fallbackMs) {
+    const n = Math.floor(num(value));
+    if (n > 0) return n >>> 0;
+    return (hashString('stellar-' + Math.floor(num(fallbackMs, Date.now()))) || 123456789) >>> 0;
+  }
+  function seededRng(seed) {
+    let a = sanitizeSeed(seed, 1) >>> 0;
+    return function () {
+      a = (a + 0x6D2B79F5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function defaultExploration() { return { discovered:[], probesSent:0, discoveries:0 }; }
+  function ensureExploration(state) {
+    state.worldSeed = sanitizeSeed(state.worldSeed, state.createdAt);
+    if (!state.exploration || typeof state.exploration !== 'object') state.exploration = defaultExploration();
+    const e = state.exploration;
+    e.discovered = Array.isArray(e.discovered)
+      ? e.discovered.filter((id, i, arr) => SECTORS.some(x => x.id === id) && arr.indexOf(id) === i).slice(0, SECTORS.length)
+      : [];
+    /* Objevený sektor bez planet (poškozený save) se deterministicky dogeneruje. */
+    e.discovered.forEach(id => {
+      if (!state.planets.some(pl => pl.sectorId === id) &&
+          state.planets.filter(pl => pl.generated).length < GENERATED_PLANET_MAX)
+        generateSectorPlanets(state, SECTORS.find(x => x.id === id)).forEach(pl => state.planets.push(pl));
+    });
+    e.probesSent = clamp(Math.floor(num(e.probesSent)), 0, 10000);
+    e.discoveries = clamp(Math.floor(num(e.discoveries, e.discovered.length)), 0, SECTORS.length);
+    return e;
+  }
+  const GEN_NAME_A = ['Astra','Bel','Cor','Dra','Ely','Fen','Gal','Hel','Ith','Kel','Lor','Mir','Nor','Ost','Pel','Ryn','Sel','Tor','Vel','Zan'];
+  const GEN_NAME_B = ['ara','ion','os','ek','ia','un','ath','or','is','ea'];
+  function generateSectorPlanets(state, sector) {
+    if (!sector) return [];
+    const rng = seededRng((state.worldSeed ^ hashString(sector.id)) >>> 0);
+    const taken = new Set(state.planets.map(pl => pl.name));
+    const aiRaces = RACES.filter(r => r.id !== state.raceId);
+    const planets = [];
+    for (let i = 0; i < 2; i++) {
+      let name = '';
+      for (let guard = 0; guard < 40 && !name; guard++) {
+        const candidate = GEN_NAME_A[Math.floor(rng() * GEN_NAME_A.length)] +
+          GEN_NAME_B[Math.floor(rng() * GEN_NAME_B.length)] + (guard > 12 ? ' ' + (guard - 11) : '');
+        if (!taken.has(candidate)) name = candidate;
+      }
+      if (!name) name = sector.name + ' ' + (i + 1);
+      taken.add(name);
+      const type = PLANET_TYPES[Math.floor(rng() * PLANET_TYPES.length)];
+      const bonus = {};
+      if (['těžební','průmyslová','pouštní'].includes(type)) bonus.mining = Math.round((1.1 + rng() * 0.25) * 100) / 100;
+      else if (['výzkumná','oceánská'].includes(type)) bonus.research = Math.round((1.1 + rng() * 0.25) * 100) / 100;
+      else if (type === 'vojenská') bonus.army = Math.round((1.05 + rng() * 0.2) * 100) / 100;
+      else if (type === 'posvátná') bonus.morale = 5;
+      else bonus.population = Math.round((1.1 + rng() * 0.2) * 100) / 100;
+      const riskBoost = sector.risk === 'high' ? 1.7 : sector.risk === 'medium' ? 1.25 : 1;
+      const aiOwned = i === 1 && rng() < (sector.risk === 'high' ? 0.65 : sector.risk === 'medium' ? 0.45 : 0.25);
+      const owner = aiOwned ? aiRaces[Math.floor(rng() * aiRaces.length)] : null;
+      planets.push({
+        id:'gen-' + sector.id + '-' + (i + 1),
+        x:clamp(Math.round(sector.x + (rng() - 0.5) * 14), 4, 96),
+        y:clamp(Math.round(sector.y + (rng() - 0.5) * 10), 6, 64),
+        galaxy:sector.galaxy, sector:sector.name, sectorId:sector.id, generated:true,
+        name, type, bonus,
+        desc:'Nově objevený ' + type + ' svět v sektoru ' + sector.name + '.',
+        defensePower:Math.round((55 + rng() * 150) * riskBoost * (owner ? 1.5 : 1)),
+        population:Math.round(8 + rng() * 26),
+        status: owner ? 'ai' : 'neutral', ownerRaceId: owner ? owner.id : null,
+        scouted:false, buildings:defaultBuildings(false), buildQueue:[],
+        buildsToday:0, buildDay:'', garrison:emptyUnits(),
+        labSpec:null, labSpecCooldownSec:0, spec:specForPlanetType(type), specCooldownSec:0
+      });
+    }
+    return planets;
+  }
+  function explorationStatus(state) {
+    const e = ensureExploration(state);
+    const home = homePlanet(state);
+    const sectors = SECTORS.map(sector => {
+      const discovered = e.discovered.includes(sector.id);
+      const quote = home ? travelQuote(state, planetCoords(state, home.id),
+        { x:sector.x, y:sector.y, galaxy:sector.galaxy }, { expedition:true }) : null;
+      return { ...sector, discovered,
+        planets: state.planets.filter(pl => pl.sectorId === sector.id).map(pl => pl.id),
+        travelSec: quote ? quote.travelSec : 0, fuel: quote ? quote.fuel : 0,
+        distance: quote ? quote.distance : 0, crossGalaxy: quote ? quote.crossGalaxy : false,
+        probeOutbound: (state.missions || []).some(m => m.type === 'probe' && m.sectorId === sector.id && m.phase === 'outbound') };
+    });
+    return { seed:state.worldSeed, sectors, discoveredCount:e.discovered.length,
+      totalSectors:SECTORS.length,
+      generatedPlanets:state.planets.filter(pl => pl.generated).length,
+      generatedMax:GENERATED_PLANET_MAX,
+      next:sectors.find(x => !x.discovered) || null };
+  }
+  function discoverSector(state, sectorId, events, sourceLabel) {
+    const e = ensureExploration(state);
+    const sector = SECTORS.find(x => x.id === sectorId);
+    if (!sector || e.discovered.includes(sector.id)) return null;
+    if (state.planets.filter(pl => pl.generated).length >= GENERATED_PLANET_MAX) return null;
+    const planets = generateSectorPlanets(state, sector)
+      .filter(pl => !state.planets.some(x => x.id === pl.id));
+    if (!planets.length) return null;
+    planets.forEach(pl => state.planets.push(pl));
+    e.discovered.push(sector.id);
+    e.discoveries = e.discovered.length;
+    const reward = { naquadah: sector.risk === 'high' ? 600 : sector.risk === 'medium' ? 400 : 250,
+      trinium: sector.risk === 'high' ? 350 : sector.risk === 'medium' ? 220 : 140, fragments:2 };
+    addResourceCapped(state, 'naquadah', reward.naquadah);
+    addResourceCapped(state, 'trinium', reward.trinium);
+    state.techFragments += reward.fragments;
+    recordAction(state, 'discovery', 1);
+    const text = 'Objeven ' + sector.name + ' (' + sector.galaxy + ')' +
+      (sourceLabel ? ' – ' + sourceLabel : '') + ': planety ' +
+      planets.map(pl => pl.name + (pl.status === 'ai' ? ' (drží AI)' : ' (neutrální)')).join(' a ') +
+      '. Odměna ' + reward.naquadah + ' Naq, ' + reward.trinium + ' Tri, ' + reward.fragments +
+      ' fragmenty. Nové světy najdeš v Planetách.';
+    pushMessage(state, null, 'Nový sektor: ' + sector.name, text, 'event');
+    pushMissionHistory(state, { type:'discovery', title:'Objeven ' + sector.name, text, planetId:planets[0].id, loot:reward, won:true });
+    pushGalaxyNews(state, 'Objeven ' + sector.name, text, 'discovery', null, planets[0].id, false);
+    if (events) events.push(text);
+    return { ...sector, planets:planets.map(pl => pl.id), reward, text };
+  }
+  function discoverNextSector(state, galaxy, events, sourceLabel) {
+    const e = ensureExploration(state);
+    const candidates = SECTORS.filter(x => !e.discovered.includes(x.id));
+    const sector = candidates.find(x => x.galaxy === galaxy) || candidates[0];
+    return sector ? discoverSector(state, sector.id, events, sourceLabel) : null;
+  }
+  function launchProbe(state, sectorId, sourceId) {
+    const e = ensureExploration(state);
+    const sector = SECTORS.find(x => x.id === sectorId);
+    const source = state.planets.find(p => p.id === sourceId && (p.status === 'home' || p.status === 'owned'))
+      || playerPlanets(state)[0];
+    if (!sector) return { ok:false, reason:'Sektor nebyl nalezen.' };
+    if (e.discovered.includes(sector.id)) return { ok:false, reason:'Sektor ' + sector.name + ' už je zmapovaný.' };
+    if (!source) return { ok:false, reason:'Nemáš žádnou planetu.' };
+    if ((state.missions || []).some(m => m.type === 'probe' && m.sectorId === sector.id && m.phase === 'outbound'))
+      return { ok:false, reason:'Sonda do sektoru ' + sector.name + ' už letí.' };
+    if (!checkMissionCapacity(state)) return { ok:false, reason:'Máš příliš mnoho aktivních misí (max 6).' };
+    const quote = travelQuote(state, planetCoords(state, source.id),
+      { x:sector.x, y:sector.y, galaxy:sector.galaxy }, { expedition:true });
+    const energyCost = 15;
+    if (state.resources.energy < energyCost) return { ok:false, reason:'Sonda vyžaduje ' + energyCost + ' energie.' };
+    if (state.resources.naquadah < quote.fuel) return { ok:false, reason:'Palivo na sondu: ' + quote.fuel + ' Naquadahu.' };
+    state.resources.energy -= energyCost;
+    state.resources.naquadah -= quote.fuel;
+    e.probesSent++;
+    const mission = newMission(state, { type:'probe', sourceId:source.id, targetId:null,
+      sectorId:sector.id, anomalyName:sector.name, risk:sector.risk,
+      targetX:sector.x, targetY:sector.y, targetGalaxy:sector.galaxy,
+      travelSec:quote.travelSec, fuel:quote.fuel });
+    return { ok:true, mission, sector, travelSec:quote.travelSec, fuel:quote.fuel, energyCost };
+  }
+
+  const GOVERNOR_PLANS = {
+    off:{ name:'Vypnuto', desc:'Správce nic nedělá.' },
+    mining:{ name:'Těžba', desc:'Doly, sklad, bydlení a brána.' },
+    research:{ name:'Výzkum', desc:'Laboratoře a zázemí pro vědu.' },
+    army:{ name:'Armáda', desc:'Kasárny, loděnice, obrana a výroba jednotek.' },
+    trade:{ name:'Obchod', desc:'Sklady, bydlení a produkce pro trasy.' },
+    balanced:{ name:'Vyvážený', desc:'Od všeho trochu podle nejnižších úrovní.' }
+  };
+  const GOVERNOR_PRIORITY = {
+    mining:['powerPlant','mineNaquadah','mineTrinium','warehouse','housing','stargate','researchLab'],
+    research:['powerPlant','researchLab','housing','warehouse','mineNaquadah','mineTrinium','ancientArchive','stargate'],
+    army:['powerPlant','barracks','shipyard','defensePlatform','housing','mineNaquadah','mineTrinium','warehouse'],
+    trade:['warehouse','housing','mineNaquadah','mineTrinium','powerPlant','stargate','researchLab'],
+    balanced:['powerPlant','housing','mineNaquadah','mineTrinium','researchLab','barracks','shipyard','warehouse','stargate']
+  };
+  function defaultGovernors() {
+    return { planets:{}, researchBranch:'off', reserveNaquadah:500, reserveTrinium:300, timerSec:0, log:[] };
+  }
+  function ensureGovernors(state) {
+    if (!state.governors || typeof state.governors !== 'object') state.governors = defaultGovernors();
+    const g = state.governors;
+    if (!g.planets || typeof g.planets !== 'object') g.planets = {};
+    Object.keys(g.planets).forEach(id => {
+      if (!GOVERNOR_PLANS[g.planets[id]] || g.planets[id] === 'off' ||
+          !state.planets.some(pl => pl.id === id)) delete g.planets[id];
+    });
+    g.researchBranch = ['off','military','economy','exploration'].includes(g.researchBranch) ? g.researchBranch : 'off';
+    g.reserveNaquadah = clamp(Math.round(num(g.reserveNaquadah, 500)), 0, 1000000);
+    g.reserveTrinium = clamp(Math.round(num(g.reserveTrinium, 300)), 0, 1000000);
+    g.timerSec = clamp(num(g.timerSec), 0, 3600);
+    g.log = Array.isArray(g.log) ? g.log.filter(x => x && typeof x === 'object').slice(0, 20)
+      .map(x => ({ time:num(x.time, Date.now()), text:String(x.text || '').slice(0, 220) })) : [];
+    return g;
+  }
+  function governorPlanOf(state, planetId) {
+    const g = ensureGovernors(state);
+    return GOVERNOR_PLANS[g.planets[planetId]] ? g.planets[planetId] : 'off';
+  }
+  function setGovernor(state, planetId, plan) {
+    const planet = state.planets.find(pl => pl.id === planetId);
+    if (!planet || (planet.status !== 'home' && planet.status !== 'owned'))
+      return { ok:false, reason:'Správce lze nastavit jen na tvé planetě.' };
+    if (!GOVERNOR_PLANS[plan]) return { ok:false, reason:'Neznámý plán správce.' };
+    const g = ensureGovernors(state);
+    if (plan === 'off') delete g.planets[planetId];
+    else g.planets[planetId] = plan;
+    return { ok:true, plan, text:'Správce planety ' + planet.name + ': ' + GOVERNOR_PLANS[plan].name + '.' };
+  }
+  function setGovernorSettings(state, settings) {
+    const g = ensureGovernors(state);
+    settings = settings || {};
+    if (settings.reserveNaquadah !== undefined)
+      g.reserveNaquadah = clamp(Math.round(num(settings.reserveNaquadah)), 0, 1000000);
+    if (settings.reserveTrinium !== undefined)
+      g.reserveTrinium = clamp(Math.round(num(settings.reserveTrinium)), 0, 1000000);
+    if (settings.researchBranch !== undefined) {
+      if (!['off','military','economy','exploration'].includes(settings.researchBranch))
+        return { ok:false, reason:'Neznámá větev výzkumu pro správce.' };
+      g.researchBranch = settings.researchBranch;
+    }
+    return { ok:true, text:'Správci: rezerva ' + g.reserveNaquadah + ' Naq / ' + g.reserveTrinium +
+      ' Tri, automatický výzkum ' + (g.researchBranch === 'off' ? 'vypnutý' : TECH_BRANCHES[g.researchBranch].name) + '.' };
+  }
+  function governorCanAfford(state, cost) {
+    const g = ensureGovernors(state);
+    return state.resources.naquadah - num(cost.naquadah) >= g.reserveNaquadah &&
+      state.resources.trinium - num(cost.trinium) >= g.reserveTrinium;
+  }
+  function governorNextBuilding(state, planet, nowMs) {
+    const plan = governorPlanOf(state, planet.id);
+    if (plan === 'off') return null;
+    if (planet.buildQueue.length >= 2) return null; /* jeden slot nechává hráči */
+    const priority = GOVERNOR_PRIORITY[plan] || [];
+    const keys = plan === 'balanced'
+      ? priority.slice().sort((a, b) => ((planet.buildings[a] || 0) - (planet.buildings[b] || 0)) ||
+          priority.indexOf(a) - priority.indexOf(b))
+      : priority;
+    for (const key of keys) {
+      if (buildingBlockReason(state, planet, key, nowMs, { respectEnergy:true })) continue;
+      const cost = buildingCost(state, planet, key);
+      if (!governorCanAfford(state, cost)) continue;
+      return { building:key, cost };
+    }
+    return null;
+  }
+  function governorLog(state, text) {
+    const g = ensureGovernors(state);
+    g.log.unshift({ time:Date.now(), text:String(text).slice(0, 220) });
+    g.log = g.log.slice(0, 20);
+  }
+  function processGovernors(state, elapsedSec, events, nowMs) {
+    const g = ensureGovernors(state);
+    if (state.needsRaceChoice) return [];
+    g.timerSec += Math.max(0, num(elapsedSec));
+    const actions = [];
+    let steps = 0;
+    while (g.timerSec >= 60 && steps < 30) {
+      g.timerSec -= 60; steps++;
+      let acted = false;
+      /* Stavby: max jedna za planetu a krok, fronta max 2, rezerva se nikdy neporuší. */
+      playerPlanets(state).forEach(planet => {
+        const next = governorNextBuilding(state, planet, nowMs);
+        if (!next) return;
+        const r = startBuilding(state, planet.id, next.building, nowMs, { respectEnergy:true });
+        if (r.ok) {
+          acted = true;
+          const text = 'Správce (' + planet.name + ', ' + GOVERNOR_PLANS[governorPlanOf(state, planet.id)].name +
+            ') zařadil stavbu ' + BUILDINGS[next.building].name + '.';
+          actions.push(text); governorLog(state, text);
+        }
+      });
+      /* Výroba jednotek: jen armádní/vyvážený plán, jeden dávkový krok za minutu. */
+      const armyPlanet = playerPlanets(state).find(pl => ['army','balanced'].includes(governorPlanOf(state, pl.id)));
+      if (armyPlanet && state.unitQueue.length < 3) {
+        const candidates = [
+          { unit:'ship', amount:1, need:'shipyard' },
+          { unit:'universal', amount:2, need:'shipyard' },
+          { unit:'infantry', amount:5, need:'barracks' }
+        ].filter(c => (armyPlanet.buildings[c.need] || 0) >= 1 && isUnitUnlocked(state, c.unit));
+        for (const c of candidates) {
+          const doctrineCost = doctrineOf(state) === 'scientific' ? 1.1 : 1;
+          const cost = { naquadah:Math.ceil(UNITS[c.unit].costN * c.amount * doctrineCost),
+                         trinium:Math.ceil(UNITS[c.unit].costT * c.amount * doctrineCost) };
+          if (!governorCanAfford(state, cost)) continue;
+          const r = recruitUnit(state, c.unit, c.amount);
+          if (r.ok) {
+            acted = true;
+            const text = 'Správce (' + armyPlanet.name + ') zařadil výrobu ' + c.amount + '× ' +
+              unitName(state, c.unit) + '.';
+            actions.push(text); governorLog(state, text);
+            break;
+          }
+        }
+      }
+      /* Výzkum: jen když fronta stojí, bez fragmentových technologií. */
+      if (g.researchBranch !== 'off' && !(state.researchQueue || []).length && labLevels(state) >= 1) {
+        const candidates = TECHS.filter(def => def.branch === g.researchBranch && !def.costF &&
+            projectedResearchLevel(state, def.id) < def.maxLevel &&
+            !techMissingPrereq(state, def.id, true).length)
+          .map(def => ({ def, cost:researchCost(state, def.id) }))
+          .filter(x => governorCanAfford(state, x.cost))
+          .sort((a, b) => (a.cost.naquadah + a.cost.trinium) - (b.cost.naquadah + b.cost.trinium));
+        if (candidates.length) {
+          const r = enqueueResearch(state, candidates[0].def.id);
+          if (r.ok) {
+            acted = true;
+            const text = 'Správce výzkumu zařadil ' + candidates[0].def.name + ' (' +
+              TECH_BRANCHES[g.researchBranch].name + ').';
+            actions.push(text); governorLog(state, text);
+          }
+        }
+      }
+      if (!acted) break;
+    }
+    if (g.timerSec > 3600) g.timerSec = 3600;
+    state.resources.naquadah = Math.max(0, state.resources.naquadah);
+    state.resources.trinium = Math.max(0, state.resources.trinium);
+    if (actions.length && events)
+      events.push(actions.length === 1 ? actions[0]
+        : 'Správci provedli ' + actions.length + ' akcí: ' + actions[0]);
+    return actions;
+  }
+  function governorStatus(state, nowMs) {
+    const g = ensureGovernors(state);
+    return { plans:GOVERNOR_PLANS, researchBranch:g.researchBranch,
+      reserveNaquadah:g.reserveNaquadah, reserveTrinium:g.reserveTrinium, log:g.log,
+      rows:playerPlanets(state).map(planet => {
+        const plan = governorPlanOf(state, planet.id);
+        const next = plan === 'off' ? null : governorNextBuilding(state, planet, nowMs);
+        return { planetId:planet.id, name:planet.name, plan,
+          queue:planet.buildQueue.map(q => BUILDINGS[q.building].name),
+          next: plan === 'off' ? 'vypnuto'
+            : next ? 'další: ' + BUILDINGS[next.building].name + ' (' + next.cost.naquadah + ' Naq / ' + next.cost.trinium + ' Tri)'
+            : planet.buildQueue.length >= 2 ? 'čeká na frontu (slot pro tebe volný)'
+            : 'čeká na suroviny nad rezervou, pole, energii nebo denní limit' };
+      }) };
+  }
+
+  function encodeCode(prefix, payload) {
+    const json = JSON.stringify(payload);
+    const b64 = (typeof btoa === 'function'
+      ? btoa(unescape(encodeURIComponent(json)))
+      : Buffer.from(json, 'utf8').toString('base64'))
+      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const check = hashString(prefix + '.' + b64).toString(16).padStart(8, '0');
+    return prefix + '.' + b64 + '.' + check;
+  }
+  function decodeCode(text, prefix) {
+    const raw = String(text || '').trim().replace(/\s+/g, '');
+    const parts = raw.split('.');
+    if (parts.length !== 3 || parts[0] !== prefix || !parts[1] || !/^[0-9a-f]{8}$/i.test(parts[2]))
+      return { ok:false, reason:'Kód nemá správný tvar. Zkopíruj ho celý, včetně teček.' };
+    if (hashString(prefix + '.' + parts[1]).toString(16).padStart(8, '0') !== parts[2].toLowerCase())
+      return { ok:false, reason:'Kontrolní součet kódu nesedí – někde je chyba v přepisu. Hra zůstala beze změny.' };
+    try {
+      const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const json = typeof atob === 'function'
+        ? decodeURIComponent(escape(atob(b64)))
+        : Buffer.from(b64, 'base64').toString('utf8');
+      const payload = JSON.parse(json);
+      if (!payload || typeof payload !== 'object' || payload.v !== 1)
+        return { ok:false, reason:'Kód je z jiné verze hry.' };
+      return { ok:true, payload };
+    } catch (e) {
+      return { ok:false, reason:'Kód se nepodařilo přečíst. Hra zůstala beze změny.' };
+    }
+  }
+  function createChallengeCode(state) {
+    ensureExploration(state); ensureSeason(state);
+    return encodeCode('SGV1', { v:1, kind:'challenge', seed:state.worldSeed,
+      raceId:state.raceId, difficulty:difficultyOf(state),
+      themeId:state.season.themeId, days:SEASON_DAYS });
+  }
+  function parseChallengeCode(text) {
+    const decoded = decodeCode(text, 'SGV1');
+    if (!decoded.ok) return decoded;
+    const p = decoded.payload;
+    if (p.kind !== 'challenge' || !raceById(p.raceId) || !DIFFICULTIES[p.difficulty] ||
+        !SEASON_THEMES.some(t => t.id === p.themeId) || !(num(p.seed) > 0))
+      return { ok:false, reason:'Kód výzvy obsahuje neplatné podmínky. Hra zůstala beze změny.' };
+    return { ok:true, challenge:{ seed:sanitizeSeed(p.seed, 1), raceId:p.raceId,
+      difficulty:p.difficulty, themeId:p.themeId, days:clamp(Math.floor(num(p.days, SEASON_DAYS)), 1, 30) } };
+  }
+  function startChallenge(config, codeText, nowMs, keepFrom) {
+    const parsed = parseChallengeCode(codeText);
+    if (!parsed.ok) return parsed;
+    const now = nowMs || Date.now();
+    const ch = parsed.challenge;
+    const next = createInitialState(config, now, { seed:ch.seed });
+    next.difficulty = ch.difficulty; next.nextDifficulty = ch.difficulty;
+    if (keepFrom) {
+      next.settings = clone(keepFrom.settings);
+      next.achievementsClaimed = clone(keepFrom.achievementsClaimed);
+    }
+    next.season = defaultSeason(now, 1, keepFrom && keepFrom.season ? keepFrom.season.legacy : null);
+    next.season.themeId = ch.themeId;
+    next.season.endsAtMs = now + ch.days * 86400000;
+    next.challenge = { seed:ch.seed, raceId:ch.raceId, difficulty:ch.difficulty,
+      themeId:ch.themeId, days:ch.days, startedAtMs:now };
+    ensureV30(next, now); ensureGalaxy(next); ensureSeason(next, now);
+    ensureExploration(next); ensureGovernors(next);
+    chooseRace(next, ch.raceId);
+    return { ok:true, state:next, challenge:next.challenge,
+      text:'Výzva začala: rasa ' + raceById(ch.raceId).name + ', obtížnost ' +
+        DIFFICULTIES[ch.difficulty].name + ', ' + seasonTheme(ch.themeId).name +
+        ', stejný seed mapy. Hodně štěstí, veliteli.' };
+  }
+  function ensureChallenge(state) {
+    const c = state.challenge;
+    if (!c || typeof c !== 'object' || !raceById(c.raceId) || !(num(c.seed) > 0)) {
+      state.challenge = null; return null;
+    }
+    state.challenge = { seed:sanitizeSeed(c.seed, 1), raceId:c.raceId,
+      difficulty:DIFFICULTIES[c.difficulty] ? c.difficulty : 'normal',
+      themeId:SEASON_THEMES.some(t => t.id === c.themeId) ? c.themeId : SEASON_THEMES[0].id,
+      days:clamp(Math.floor(num(c.days, SEASON_DAYS)), 1, 30),
+      startedAtMs:num(c.startedAtMs, state.createdAt) || state.createdAt };
+    return state.challenge;
+  }
+  function resultPayload(state, nowMs) {
+    const status = seasonStatus(state, nowMs);
+    const ranking = raceRanking(state, 'score');
+    const player = ranking.rows.find(r => r.isPlayer) || { score:playerPower(state) };
+    return { v:1, kind:'result', seed:state.worldSeed, raceId:state.raceId,
+      difficulty:difficultyOf(state), themeId:state.season.themeId,
+      season:status.number, score:Math.round(player.score), rank:ranking.playerRank,
+      races:ranking.total, hegemony:Math.round(hegemonyPercent(state) * 10) / 10,
+      planets:playerPlanets(state).length, goalDone:status.goalDone,
+      progress:Math.round(status.progress * 100),
+      ageSec:Math.floor(num(state.ageSec)),
+      discovered:ensureExploration(state).discovered.length };
+  }
+  function createResultCode(state, nowMs) {
+    return encodeCode('SGR1', resultPayload(state, nowMs));
+  }
+  function parseResultCode(text) {
+    const decoded = decodeCode(text, 'SGR1');
+    if (!decoded.ok) return decoded;
+    const p = decoded.payload;
+    if (p.kind !== 'result' || !raceById(p.raceId) || !Number.isFinite(p.score))
+      return { ok:false, reason:'Výsledkový kód obsahuje neplatná data.' };
+    return { ok:true, result:{ seed:sanitizeSeed(p.seed, 1), raceId:p.raceId,
+      difficulty:DIFFICULTIES[p.difficulty] ? p.difficulty : 'normal',
+      themeId:SEASON_THEMES.some(t => t.id === p.themeId) ? p.themeId : SEASON_THEMES[0].id,
+      season:clamp(Math.floor(num(p.season, 1)), 1, 999),
+      score:clamp(Math.round(num(p.score)), 0, 100000000),
+      rank:clamp(Math.floor(num(p.rank, 0)), 0, 99), races:clamp(Math.floor(num(p.races, 0)), 0, 99),
+      hegemony:clamp(num(p.hegemony), 0, 100), planets:clamp(Math.floor(num(p.planets)), 0, 99),
+      goalDone:p.goalDone === true, progress:clamp(Math.round(num(p.progress)), 0, 100),
+      ageSec:clamp(Math.floor(num(p.ageSec)), 0, 100000000),
+      discovered:clamp(Math.floor(num(p.discovered)), 0, SECTORS.length) } };
+  }
+  function challengeStatus(state, nowMs) {
+    return { challenge:ensureChallenge(state), code:createChallengeCode(state),
+      resultCode:createResultCode(state, nowMs), result:resultPayload(state, nowMs) };
+  }
+
   function exportSave(state, nowMs) {
     return JSON.stringify({ app: 'stellar-command', kind: 'save', version: VERSION,
       exportedAt: new Date(nowMs || Date.now()).toISOString(), state: state }, null, 2);
@@ -5547,7 +6078,7 @@
       return { ok: false, reason: 'Soubor/kód není platný JSON. Uložená hra zůstala beze změny.' };
     }
     const saved = data && data.app === 'stellar-command' && data.state ? data.state : data;
-    const known = [VERSION, 'v33', 'v32.1', 'v32', 'v31.1', 'v31', 'v30', 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'];
+    const known = [VERSION, 'v34', 'v33', 'v32.1', 'v32', 'v31.1', 'v31', 'v30', 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'];
     if (!saved || typeof saved !== 'object' || Array.isArray(saved) || !known.includes(saved.version) ||
         !Array.isArray(saved.planets) || !saved.planets.length ||
         !saved.resources || typeof saved.resources !== 'object' ||
@@ -5610,6 +6141,11 @@
     SEASON_THEMES, SEASON_DAYS, LEGACY_PERKS, COUNCIL_KINDS, ensureGalaxy, ensureSeason,
     seasonStatus, seasonSubgoals, claimSeasonSubgoal, finishSeason, chooseLegacyPerk,
     continueFreePlay, startNextSeason, galaxyStatus, joinBloc, leaveBloc, blocOf,
-    voteCouncil, resolveCouncil, answerRequest, startAiWar, processGalaxy, seasonLegacyFactor
+    voteCouncil, resolveCouncil, answerRequest, startAiWar, processGalaxy, seasonLegacyFactor,
+    SECTORS, GENERATED_PLANET_MAX, PLANET_TYPES, explorationStatus, launchProbe, discoverSector,
+    discoverNextSector, ensureExploration, seededRng, hashString,
+    GOVERNOR_PLANS, governorStatus, setGovernor, setGovernorSettings, processGovernors, ensureGovernors,
+    createChallengeCode, parseChallengeCode, startChallenge, createResultCode, parseResultCode,
+    challengeStatus, ensureChallenge
   };
 });

@@ -1,12 +1,13 @@
 'use strict';
-/* Stellar Command v34 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
-const SAVE_KEY = 'stellar_save_v34';
+/* Stellar Command v35 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
+const SAVE_KEY = 'stellar_save_v35';
+const V34_KEY = 'stellar_save_v34';
 const V33_KEY = 'stellar_save_v33';
 const V32_KEY = 'stellar_save_v32';
 const V31_KEY = 'stellar_save_v31';
 const V30_KEY = 'stellar_save_v30';
 const V27_KEY = 'stellar_save_v27';
-const OLD_KEYS = [V33_KEY, V32_KEY, V31_KEY, V30_KEY, V27_KEY, 'stellar_save_v26', 'stellar_save_v25', 'stellar_save_v24', 'stellar_save_v23', 'stellar_save_v21', 'stellar_save_v20', 'stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
+const OLD_KEYS = [V34_KEY, V33_KEY, V32_KEY, V31_KEY, V30_KEY, V27_KEY, 'stellar_save_v26', 'stellar_save_v25', 'stellar_save_v24', 'stellar_save_v23', 'stellar_save_v21', 'stellar_save_v20', 'stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
 let state = null;
 let gameConfig = null;
 let tickHandle = null;
@@ -20,7 +21,8 @@ const ui = {
   aiTab: 'races', expandedRaceId: null, statsOpen: false, rankingSort: 'score', marketResource: 'trinium', marketQty: 200, buyUnitQty: 5, selectedPlanetId: null, planetFilter: 'mine', planetMapOpen: false, attackSourceId: null,
   armyTab: 'units', expeditionShips: 2, expeditionHeroId: '', reinforceFleetId: 1, reinforceTargetId: null,
   researchTab: 'tree', projectInvest: 5,
-  shieldEnergy: 40, droneQty: 10, icarusChargeQty: 100, destinySupplyQty: 1
+  shieldEnergy: 40, droneQty: 10, icarusChargeQty: 100, destinySupplyQty: 1,
+  challengeCodeInput: '', resultCodeInput: '', comparedResult: null
 };
 const $ = id => document.getElementById(id);
 const fmt = n => Math.floor(Number(n) || 0).toLocaleString('cs-CZ');
@@ -215,7 +217,7 @@ function galaxyMap(galaxy) {
   svg.setAttribute('class', 'galaxy-map');
   svg.setAttribute('role', 'img');
   svg.setAttribute('aria-label', 'Mapa galaxie ' + galaxy);
-  const pos = p => PLANET_POS[p.id] || [50, 34];
+  const pos = p => PLANET_POS[p.id] || [p.x || 50, p.y || 34];
   const bySector = {};
   planets.forEach(p => { (bySector[p.sector] = bySector[p.sector] || []).push(p); });
   const edges = [];
@@ -280,7 +282,7 @@ function galaxyMap(galaxy) {
   });
   /* v24: anomálie, vlastní flotily v pohybu a cizí flotily na radaru.
      Poloha flotil se aktualizuje cíleně přes liveUpdaters, mapa se nepřekresluje. */
-  const missionColors = { attack:'#f87171', scout:'#7dd3fc', colonize:'#4ade80', expedition:'#facc15', reinforce:'#c084fc' };
+  const missionColors = { attack:'#f87171', scout:'#7dd3fc', colonize:'#4ade80', expedition:'#facc15', reinforce:'#c084fc', probe:'#7dd3fc' };
   state.anomalies.filter(a => a.galaxy === galaxy).forEach(anomaly => {
     const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
     group.setAttribute('class', 'map-anomaly');
@@ -567,6 +569,11 @@ function uiSignature() {
       state.milestonesClaimed, state.achievementsClaimed, state.equipmentInventory,
       state.victory, state.difficulty, state.nextDifficulty, state.settings, state.ngPlus]),
     state.doctrine || '',
+    JSON.stringify([state.exploration && state.exploration.discovered,
+      state.governors && [state.governors.planets, state.governors.researchBranch,
+        state.governors.reserveNaquadah, state.governors.reserveTrinium,
+        state.governors.log && state.governors.log.length],
+      state.challenge && state.challenge.seed, state.planets.length]),
     JSON.stringify([state.galaxy && state.galaxy.wars, state.galaxy && state.galaxy.blocs,
       state.galaxy && state.galaxy.council && state.galaxy.council.pending,
       state.galaxy && state.galaxy.requests,
@@ -727,6 +734,98 @@ function renderVictoryHome(parent) {
   add(c, button('Pokračovat ve hře', () => {
     GameCore.dismissVictory(state); saveGame(); renderAll(); notify('Hra pokračuje.');
   }, 'primary'));
+}
+
+/* ===== v35 Výzvy bez serveru: kódy se seedem a kontrolním součtem ===== */
+function codeBox(parent, label, value) {
+  add(parent, node('p', 'muted', label));
+  const box = document.createElement('textarea');
+  box.className = 'code-box'; box.readOnly = true; box.rows = 3; box.value = value;
+  box.setAttribute('aria-label', label);
+  add(parent, box);
+  const btns = add(parent, node('div', 'btn-row'));
+  add(btns, button('Kopírovat kód', () => {
+    box.select();
+    if (navigator.clipboard && navigator.clipboard.writeText)
+      navigator.clipboard.writeText(value).then(
+        () => notify('Kód zkopírován. Pošli ho druhému hráči.'),
+        () => notify('Kód je označený, zkopíruj ho ručně.'));
+    else notify('Kód je označený, zkopíruj ho ručně.');
+  }));
+  return box;
+}
+function renderChallengeHome(parent) {
+  const status = GameCore.challengeStatus(state, Date.now());
+  const c = card(parent, 'Výzvy bez serveru');
+  if (status.challenge) {
+    const race = GameCore.raceById(status.challenge.raceId);
+    add(c, node('p', '', 'Hraješ výzvu: ' + (race ? race.name : '') + ', obtížnost ' +
+      GameCore.DIFFICULTIES[status.challenge.difficulty].name + ', ' +
+      GameCore.seasonTheme(status.challenge.themeId).name + ', seed mapy ' + status.challenge.seed + '.'));
+  } else {
+    add(c, node('p', 'muted', 'Pošli kód druhému hráči a hrajete stejnou mapu, rasu, obtížnost a sezónní téma. ' +
+      'Bez serveru nejde ověřit podvádění – kódy jsou pro čestné srovnání.'));
+  }
+  codeBox(c, 'Kód výzvy (stejná mapa a podmínky):', status.code);
+  codeBox(c, 'Tvůj výsledkový kód (skóre, hegemonie, planety, cíl):', status.resultCode);
+  row(c, 'Tvé skóre teď', fmt(status.result.score) + ' · pořadí ' + status.result.rank + '/' +
+    status.result.races + ' · hegemonie ' + fmt1(status.result.hegemony) + ' % · planet ' +
+    status.result.planets + ' · cíl ' + status.result.progress + ' %');
+  add(c, node('p', 'muted', 'Vložit kód výzvy od druhého hráče:'));
+  const input = document.createElement('textarea');
+  input.className = 'code-box'; input.rows = 3; input.value = ui.challengeCodeInput;
+  input.placeholder = 'SGV1.…';
+  input.setAttribute('aria-label', 'Kód výzvy');
+  input.addEventListener('input', () => { ui.challengeCodeInput = input.value; });
+  add(c, input);
+  const btns = add(c, node('div', 'btn-row'));
+  add(btns, button('Exportovat současnou hru před výzvou', () => {
+    saveGame();
+    const blob = new Blob([GameCore.exportSave(state)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = 'stellar-command-save.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    notify('Současná hra exportována. Teď můžeš bezpečně začít výzvu.');
+  }));
+  add(btns, button('Začít výzvu z kódu', () => {
+    const parsed = GameCore.parseChallengeCode(ui.challengeCodeInput);
+    if (!parsed.ok) { notify(parsed.reason); feedback(false); return; }
+    const race = GameCore.raceById(parsed.challenge.raceId);
+    if (!window.confirm('Začít výzvu? Rasa ' + race.name + ', obtížnost ' +
+        GameCore.DIFFICULTIES[parsed.challenge.difficulty].name + ', ' +
+        GameCore.seasonTheme(parsed.challenge.themeId).name +
+        '. Současná pozice se nahradí novou hrou (nejdřív si ji případně exportuj tlačítkem vedle).')) return;
+    const r = GameCore.startChallenge(gameConfig, ui.challengeCodeInput, Date.now(), state);
+    if (!r.ok) { notify(r.reason); return; }
+    state = r.state; ui.challengeCodeInput = ''; ui.comparedResult = null;
+    saveGame(); renderAll(); notify(r.text); feedback(true);
+  }, 'primary'));
+  add(c, node('p', 'muted', 'Srovnat výsledkový kód druhého hráče:'));
+  const rInput = document.createElement('textarea');
+  rInput.className = 'code-box'; rInput.rows = 3; rInput.value = ui.resultCodeInput;
+  rInput.placeholder = 'SGR1.…';
+  rInput.setAttribute('aria-label', 'Výsledkový kód');
+  rInput.addEventListener('input', () => { ui.resultCodeInput = rInput.value; });
+  add(c, rInput);
+  add(c, button('Srovnat výsledek', () => {
+    const parsed = GameCore.parseResultCode(ui.resultCodeInput);
+    if (!parsed.ok) { notify(parsed.reason); feedback(false); return; }
+    ui.comparedResult = parsed.result; renderAll();
+  }, 'primary'));
+  if (ui.comparedResult) {
+    const other = ui.comparedResult;
+    const race = GameCore.raceById(other.raceId);
+    const sameSeed = other.seed === status.result.seed;
+    row(c, 'Druhý hráč', (race ? race.name : '') + ' · skóre ' + fmt(other.score) +
+      ' · pořadí ' + other.rank + '/' + other.races + ' · hegemonie ' + fmt1(other.hegemony) +
+      ' % · planet ' + other.planets + ' · cíl ' + other.progress + ' %' +
+      (other.goalDone ? ' ✓' : ''));
+    add(c, node('p', sameSeed ? 'muted' : 'locked-text', sameSeed
+      ? (status.result.score >= other.score ? 'Vedeš o ' + fmt(status.result.score - other.score) + ' bodů.'
+        : 'Prohráváš o ' + fmt(other.score - status.result.score) + ' bodů.')
+      : '⚠ Výsledek je z jiného seedu mapy, srovnání není fér.'));
+  }
 }
 function renderSettingsHome(parent) {
   const c = card(parent, 'Nastavení');
@@ -1158,6 +1257,7 @@ function renderHome() {
     liveText(queues, '', () => 'Výroba: ' + active.amount + '× ' + GameCore.unitName(state, active.unit) + ', zbývá ' + fmtTime(active.remainingSec));
   }
   renderStatsHome(c);
+  renderChallengeHome(c);
   renderSettingsHome(c);
   const logs = card(c, 'Bojová hlášení');
   if (!state.battleLogs.length) add(logs, node('p', 'muted', 'Zatím žádná bojová hlášení.'));
@@ -1454,6 +1554,7 @@ function fmtTravelShort(sec) {
 function planetRowMeta(planet) {
   const status = planetStatus(planet);
   const parts = [status.label, planet.galaxy];
+  if (planet.generated) parts.push('nový svět');
   if (planet.status === 'home' || planet.status === 'owned') {
     parts.push(planet.spec ? GameCore.PLANET_SPECS[planet.spec].name : 'bez specializace');
     if (planet.buildQueue && planet.buildQueue.length)
@@ -1572,6 +1673,43 @@ function renderPlanets() {
   add(summary, mapToggle);
   if (ui.planetMapOpen)
     add(c, galaxyMap(ui.galaxy === 'Vše' ? (home ? home.galaxy : 'Mléčná dráha') : ui.galaxy));
+
+
+  /* v35 Nové světy: mlha, sektory a sondy. */
+  const exploration = GameCore.explorationStatus(state);
+  const worlds = card(c, 'Nové světy – neznámé sektory');
+  add(worlds, node('p', 'muted', 'Objeveno sektorů ' + exploration.discoveredCount + '/' +
+    exploration.totalSectors + ' · nových planet ' + exploration.generatedPlanets + '/' +
+    exploration.generatedMax + '. Sonda (15 energie + palivo) sektor zmapuje a objeví 2 planety; ' +
+    'někdy sektor odhalí i úspěšná expedice. Čas vpravo je let sondy od domovské.'));
+  exploration.sectors
+    .filter(sector => ui.galaxy === 'Vše' || sector.galaxy === ui.galaxy)
+    .forEach(sector => {
+      const line = add(worlds, node('div', 'race-item planet-item'));
+      const main = add(line, node('div', 'race-main planet-main'));
+      const dot = add(main, node('span', 'race-dot'));
+      dot.style.background = sector.discovered ? '#4ade80' : '#64748b';
+      const text = add(main, node('span', 'race-text'));
+      add(text, node('strong', '', (sector.discovered ? '' : '? ') + sector.name));
+      add(text, node('span', 'muted', sector.galaxy + ' · riziko ' + GameCore.RISK_LABEL[sector.risk] +
+        (sector.discovered ? ' · objeveno: ' + sector.planets.map(id => {
+            const pl = state.planets.find(x => x.id === id); return pl ? pl.name : id;
+          }).join(', ')
+          : sector.probeOutbound ? ' · sonda letí' : ' · v mlze')));
+      const dist = add(main, node('span', 'planet-distance'));
+      add(dist, node('strong', '', fmtTravelShort(sector.travelSec)));
+      add(dist, node('span', 'muted', 'od domovské' + (sector.crossGalaxy ? ' · jiná galaxie' : '')));
+      if (!sector.discovered) {
+        const btn = button(sector.probeOutbound ? 'Sonda letí' :
+          'Vyslat sondu (' + fmt(sector.fuel) + ' Naq + 15 energie)', () => {
+          const r = GameCore.launchProbe(state, sector.id, home ? home.id : null);
+          runAction(r, r.ok ? 'Sonda letí do sektoru ' + sector.name + ', přílet za ' +
+            fmtTime(r.travelSec) + '.' : '');
+        }, 'primary building-upgrade');
+        btn.disabled = sector.probeOutbound;
+        add(line, btn);
+      }
+    });
 
   const items = GameCore.planetList(state, ui.planetFilter, ui.galaxy);
   const list = card(c, '');
@@ -1822,6 +1960,52 @@ function renderBuildings() {
       b.disabled = planet.spec === specId || planet.specCooldownSec > 0;
       add(line, b);
     });
+  }
+
+
+  /* v35 Správci: plán planety, rezerva, automatický výzkum a přehled. */
+  const govStatus = GameCore.governorStatus(state);
+  const govRow = govStatus.rows.find(r => r.planetId === planet.id);
+  const gov = card(c, 'Správce planety ' + planet.name);
+  add(gov, node('p', 'muted', 'Správce sám zařazuje stavby (a u armádního/vyváženého plánu výrobu) ' +
+    'podle polí, energie a denního limitu. Nikdy neutratí pod rezervu, jeden slot fronty nechává tobě ' +
+    'a nikdy neřeší diplomacii, útoky ani rozhodnutí. Kdykoli ho vypni nebo stav ručně.'));
+  chips(gov, Object.keys(GameCore.GOVERNOR_PLANS).map(k => ({
+    label: GameCore.GOVERNOR_PLANS[k].name, value: k
+  })), govRow ? govRow.plan : 'off', plan => {
+    const r = GameCore.setGovernor(state, planet.id, plan);
+    runAction(r, r.ok ? r.text : '');
+  });
+  if (govRow) add(gov, node('p', 'muted', 'Plán: ' + GameCore.GOVERNOR_PLANS[govRow.plan].desc +
+    ' · ' + govRow.next + (govRow.queue.length ? ' · ve frontě: ' + govRow.queue.join(', ') : '')));
+  const reserveRowN = add(gov, node('div', 'row'));
+  add(reserveRowN, node('span', '', 'Rezerva Naquadahu (správci pod ni nesmí)'));
+  add(reserveRowN, stepper(govStatus.reserveNaquadah, 250, 0, 10000, v => {
+    const r = GameCore.setGovernorSettings(state, { reserveNaquadah: v });
+    runAction(r, r.ok ? r.text : '');
+  }, ' Naq'));
+  const reserveRowT = add(gov, node('div', 'row'));
+  add(reserveRowT, node('span', '', 'Rezerva Trinia'));
+  add(reserveRowT, stepper(govStatus.reserveTrinium, 100, 0, 10000, v => {
+    const r = GameCore.setGovernorSettings(state, { reserveTrinium: v });
+    runAction(r, r.ok ? r.text : '');
+  }, ' Tri'));
+  add(gov, node('p', 'muted', 'Automatický výzkum (jen když fronta stojí, bez fragmentových technologií):'));
+  chips(gov, [
+    { label: 'Vypnuto', value: 'off' }, { label: 'Vojenský', value: 'military' },
+    { label: 'Ekonomika', value: 'economy' }, { label: 'Průzkum', value: 'exploration' }
+  ], govStatus.researchBranch, branch => {
+    const r = GameCore.setGovernorSettings(state, { researchBranch: branch });
+    runAction(r, r.ok ? r.text : '');
+  });
+  add(gov, node('h4', 'ai-attention-title', 'Přehled správců'));
+  govStatus.rows.forEach(r => {
+    row(gov, r.name + ' · ' + GameCore.GOVERNOR_PLANS[r.plan].name, r.next);
+  });
+  if (govStatus.log.length) {
+    add(gov, node('h4', 'ai-attention-title', 'Co správci udělali'));
+    govStatus.log.slice(0, 5).forEach(entry =>
+      add(gov, node('p', 'muted', entry.text)));
   }
 
   /* Kompaktní řádky budov v kategoriích; detail po ťuknutí na řádek. */

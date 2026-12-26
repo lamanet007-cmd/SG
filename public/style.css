@@ -339,3 +339,8 @@ footer button{flex:0 1 auto}
   .planet-distance strong{font-size:15px}
   .planet-distance .muted{font-size:10px}
 }
+
+/* v35 kódy výzvy a výsledku */
+.code-box{width:100%;box-sizing:border-box;border:1px solid var(--border,#334155);border-radius:10px;
+  background:rgba(15,23,42,.55);color:inherit;padding:9px;font:12px ui-monospace,monospace;
+  overflow-wrap:anywhere;resize:vertical;margin:4px 0}
