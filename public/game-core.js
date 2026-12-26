@@ -1,5 +1,5 @@
 'use strict';
-/* Stellar Command v35.1 – čisté herní jádro (prohlížeč i Node testy).
+/* Stellar Command v36 – čisté herní jádro (prohlížeč i Node testy).
    AI běží offline v prohlížeči, žádný server ani placené API. */
 (function (root, factory) {
   const api = factory();
@@ -7,7 +7,7 @@
   if (root) root.GameCore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
 
-  const VERSION = 'v35.1';
+  const VERSION = 'v36';
   const UNIT_KEYS = ['infantry', 'universal', 'ship', 'capital'];
   const BUILDING_KEYS = ['mineNaquadah', 'mineTrinium', 'powerPlant', 'housing', 'barracks', 'shipyard', 'researchLab', 'stargate', 'zpmReactor', 'warehouse', 'shieldGenerator', 'ancientArchive', 'defensePlatform'];
   const LEGACY_RESEARCH_KEYS = ['weapons', 'shields', 'hyperdrive', 'urbanization', 'mining'];
@@ -564,7 +564,7 @@
       s + ((pl.bonus && pl.bonus.research) ? (pl.bonus.research - 1) : 0), 0);
     const base = 4 + labs * 6;
     const total = base * race(state).research * (1 + heroBonuses(state).research)
-      * (1 + planetBonus) * (1 + techEffects(state).science) * (1 + archiveLevels(state) * 0.12)
+      * (1 + planetBonus) * (1 + techEffects(state).science + outpostBonus(state, 'science')) * (1 + archiveLevels(state) * 0.12)
       * seasonLegacyFactor(state, 'science');
     if (!branch) return Math.round(total * 10) / 10;
     return Math.round(total * branchScienceFactor(state, branch) * 10) / 10;
@@ -1186,13 +1186,15 @@
       const gate = 1 + (p.buildings.stargate || 0) * 0.1 + (p.buildings.zpmReactor || 0) * 0.05;
       const planetMining = (p.bonus && p.bonus.mining) || 1;
       const heroProd = 1 + heroBonuses(state, { planetId:p.id }).production;
-      const specEnergy = specFactor(p, 'production') * planetEnergy(p).factor;
+      const specEnergy = specFactor(p, 'production') * planetEnergy(p).factor
+        * (1 - Math.min(0.5, infectionOf(state, p.id) / 200));
       naq += p.buildings.mineNaquadah * 2 * gate * planetMining * heroProd * specEnergy;
       tri += p.buildings.mineTrinium * 1.2 * gate * planetMining * heroProd * specEnergy;
     });
     const moraleFactor = 0.8 + state.morale / 250; // 70 morálky ≈ 1.08
     const seasonFactor = seasonLegacyFactor(state, 'production');
-    return { naquadah: naq * miningBonus * moraleFactor * seasonFactor, trinium: tri * miningBonus * moraleFactor * seasonFactor };
+    const outpostFactor = 1 + outpostBonus(state, 'production');
+    return { naquadah: naq * miningBonus * moraleFactor * seasonFactor * outpostFactor, trinium: tri * miningBonus * moraleFactor * seasonFactor * outpostFactor };
   }
 
   function energyCapacity(state) {
@@ -1240,7 +1242,8 @@
     const atlantisBonus = planet && planet.id === 'atlantis' ? atlantisDefenseBonus(state) : 0;
     const platform = planet ? (planet.buildings.defensePlatform || 0) * 120 : 0;
     const blocBonus = 1 + Math.min(0.15, playerBlocAllies(state).length * 0.05);
-    return Math.floor((base + fleetDef + reserveDef + garrisonDef) * (0.8 + state.morale / 250) * heroDef * techDef * specFactor(planet, 'defense') * blocBonus * seasonLegacyFactor(state, 'defense')) + atlantisBonus + platform;
+    const outpostDef = ensureCampaign(state).outposts.bases.length * 30;
+    return outpostDef + Math.floor((base + fleetDef + reserveDef + garrisonDef) * (0.8 + state.morale / 250) * heroDef * techDef * specFactor(planet, 'defense') * blocBonus * seasonLegacyFactor(state, 'defense')) + atlantisBonus + platform;
   }
   function hegemony(state) {
     const out = {};
@@ -1575,7 +1578,8 @@
   const RACE_SPEED = { travelers:1.25, asgard:1.15, ancient:1.15, replicator:1.1,
     wraith:1.05, tokra:1.05, nox:0.9, goauld:0.95 };
   const MISSION_TYPES = { attack:'Útok', scout:'Průzkum', colonize:'Kolonizace',
-    expedition:'Expedice', reinforce:'Posila', probe:'Sonda do sektoru' };
+    expedition:'Expedice', reinforce:'Posila', probe:'Sonda do sektoru',
+    defend:'Společná obrana', outpost:'Expedice na základnu Antiků' };
   const ANOMALY_TEMPLATES = DEFAULT_CONFIG.anomalies;
   const RISK_LABEL = { low:'nízké', medium:'střední', high:'vysoké' };
 
@@ -1890,7 +1894,7 @@
   }
 
   function missionTargetCoords(state, mission) {
-    if (mission.type === 'expedition' || mission.type === 'probe')
+    if (mission.type === 'expedition' || mission.type === 'probe' || mission.type === 'outpost' || mission.type === 'defend')
       return { x:num(mission.targetX, 50), y:num(mission.targetY, 34), galaxy:mission.targetGalaxy || '' };
     return planetCoords(state, mission.targetId);
   }
@@ -1965,6 +1969,12 @@
       (won ? ' Kořist ' + loot.naquadah + ' Naq, ' + loot.trinium + ' Tri. Planeta je tvoje, flotila se vrací.' : ' Přeživší se vrací domů.');
     pushMissionHistory(state, { type:'attack', title:(won ? 'Vítězství' : 'Porážka') + ' – ' + planet.name,
       text, planetId:planet.id, losses, loot, won });
+    if (won && (formerOwnerId === 'replicator' || infectionOf(state, planet.id) > 0)) {
+      setInfection(state, planet.id, Math.max(0, infectionOf(state, planet.id) - 40));
+      gainDakaraPart(state, 'bitva u ' + planet.name, events);
+    } else if (won && rng() < 0.2) {
+      gainOutpostClue(state, 'bitva u ' + planet.name, events);
+    }
     if (won) {
       const enemyFaction = state.aiFactions.find(f => f.raceId === formerOwnerId);
       const branch = enemyFaction && enemyFaction.research
@@ -2054,6 +2064,11 @@
         text += ' A hlavně: funkční ZPM pro Atlantis (celkem ' + campExp.atlantis.zpm + ')!';
       }
     }
+    if (won && loot) {
+      if (ensureCampaign(state).atlantis.unlocked && rng() < 0.35)
+        gainDakaraPart(state, 'expedice u ' + name, events);
+      if (rng() < 0.4) gainOutpostClue(state, 'expedice u ' + name, events);
+    }
     recordAction(state, 'expedition', 1);
     state.stats.losses += unitsCount(losses);
     if (won && loot && rng() < 0.35) {
@@ -2086,6 +2101,33 @@
   function resolveMissionArrival(state, mission, rng, events) {
     const planet = state.planets.find(p => p.id === mission.targetId);
     if (mission.type === 'attack') { resolveAttackArrival(state, mission, rng, events); return 'return'; }
+    if (mission.type === 'outpost') { resolveOutpostArrival(state, mission, rng, events); return 'return'; }
+    if (mission.type === 'defend') {
+      const rep36 = ensureCampaign(state).replicators;
+      const power36 = unitsPower(state, mission.units, false);
+      if (mission.outpostId) {
+        const base = ensureCampaign(state).outposts.bases.find(b => b.id === mission.outpostId);
+        if (base) base.integrity = clamp(base.integrity + 40, 0, 100);
+        const text = 'Flotila posílila základnu Antiků' + (base ? ' ' + base.name : '') +
+          ' (integrita ' + (base ? Math.round(base.integrity) : 0) + ' %) a vrací se domů.';
+        pushMissionHistory(state, { type:'defend', title:'Obrana základny Antiků', text, won:true });
+        events.push(text);
+      } else if (rep36.incoming && rep36.incoming.planetId === mission.targetId) {
+        rep36.incoming.allyBonus = (rep36.incoming.allyBonus || 0) + power36;
+        const text = 'Společná obrana dorazila na planetu ' + (planet ? planet.name : '?') +
+          ': tvá flotila přidává ' + power36 + ' obrany proti Replikátorům a vrací se domů.';
+        pushMissionHistory(state, { type:'defend', title:'Společná obrana – ' + (planet ? planet.name : '?'),
+          text, planetId:mission.targetId, won:true });
+        events.push(text);
+      } else {
+        const text = 'Flotila dorazila na planetu ' + (planet ? planet.name : '?') +
+          ', Replikátoři tam už ale nemíří. Flotila se vrací.';
+        pushMissionHistory(state, { type:'defend', title:'Společná obrana', text,
+          planetId:mission.targetId, won:true });
+        events.push(text);
+      }
+      return 'return';
+    }
     if (mission.type === 'expedition') { resolveExpeditionArrival(state, mission, rng, events); return 'return'; }
     if (mission.type === 'probe') {
       const sector = SECTORS.find(x => x.id === mission.sectorId);
@@ -3015,6 +3057,9 @@
           TECH_BY_ID[item.techId].maxLevel, state.research[item.techId].level + 1);
         gainHeroXp(state, ['engineer'], 25); recordAction(state, 'research', 1);
         gainKnowledge(state, 1, events);
+        if ((typeof rng === 'function' ? rng : Math.random)() <
+            (TECH_BY_ID[item.techId].branch === 'exploration' ? 0.5 : 0.25))
+          gainOutpostClue(state, 'výzkum ' + TECH_BY_ID[item.techId].name, events);
         events.push('Výzkum dokončen: ' + TECH_BY_ID[item.techId].name +
           ' úroveň ' + state.research[item.techId].level + '.' +
           (TECH_BY_ID[item.techId].unlock ? ' Odemčeno: ' + TECH_BY_ID[item.techId].unlock + '.' : ''));
@@ -3205,7 +3250,7 @@
   function normalizeState(config, saved, nowMs) {
     const now = nowMs || Date.now();
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return createInitialState(config, now);
-    if (![VERSION, 'v35', 'v34', 'v33', 'v32.1', 'v32', 'v31.1', 'v31', 'v30', 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'].includes(saved.version)) return migrateOldSave(config, saved, now);
+    if (![VERSION, 'v35.1', 'v35', 'v34', 'v33', 'v32.1', 'v32', 'v31.1', 'v31', 'v30', 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'].includes(saved.version)) return migrateOldSave(config, saved, now);
     const fromV20 = saved.version === 'v20';
     const state = createInitialState(config, now);
     state.raceId = raceById(saved.raceId) ? saved.raceId : null;
@@ -3388,6 +3433,7 @@
             fleetId: state.fleets.some(f => f.id === Number(m.fleetId)) ? Number(m.fleetId) : null,
             strategyId: STRATEGIES.some(s => s.id === m.strategyId) ? m.strategyId : null,
             heroId: typeof m.heroId === 'string' ? m.heroId.slice(0,60) : null,
+            outpostId: typeof m.outpostId === 'string' ? m.outpostId.slice(0,40) : null,
             anomalyId: m.anomalyId ? Math.floor(num(m.anomalyId)) : null,
             sectorId: typeof m.sectorId === 'string' ? m.sectorId.slice(0, 40) : null,
             anomalyName: m.anomalyName ? String(m.anomalyName).slice(0,60) : null,
@@ -3399,7 +3445,7 @@
             totalSec:clamp(Math.round(num(m.totalSec, m.travelSec || 300)),30,86400),
             remainingSec:clamp(Math.round(num(m.remainingSec, m.travelSec || 300)),1,86400),
             fuel:clamp(Math.round(num(m.fuel)),0,100000) }))
-          .filter(m => m.type === 'expedition' || m.type === 'probe' || m.targetId)
+          .filter(m => ['expedition','probe','outpost','defend'].includes(m.type) || m.targetId)
       : [];
     state.aiMissions = Array.isArray(saved.aiMissions)
       ? saved.aiMissions.filter(m => m && raceById(m.raceId) && ['colonize','conquer'].includes(m.type)
@@ -3572,19 +3618,26 @@
         priorTimerSec:0, convertedPlanets:0, oriDefeated:0, confrontCooldownSec:0 },
       destiny:{ icarusBuilt:false, icarusBuild:null, icarusCharge:0, dialed:false,
         crew:0, water:0, air:0, energy:0, jumps:0, signal:0, won:false, jumpTimerSec:0 },
-      pendingChoice:null, choiceTimerSec:1800
+      pendingChoice:null, choiceTimerSec:1800,
+      replicators:defaultReplicators(), outposts:defaultOutposts()
     };
   }
   function ensureCampaign(state) {
     if (!state.campaign || typeof state.campaign !== 'object') state.campaign = defaultCampaign();
     const d = defaultCampaign();
-    ['atlantis','ascension','destiny'].forEach(k => {
+    ['atlantis','ascension','destiny','replicators','outposts'].forEach(k => {
       if (!state.campaign[k] || typeof state.campaign[k] !== 'object') state.campaign[k] = d[k];
     });
     if (!Array.isArray(state.campaign.atlantis.cullings)) state.campaign.atlantis.cullings = [];
     if (!Array.isArray(state.campaign.ascension.priors)) state.campaign.ascension.priors = [];
     if (!state.campaign.ascension.faith || typeof state.campaign.ascension.faith !== 'object')
       state.campaign.ascension.faith = {};
+    const rp = state.campaign.replicators;
+    if (!rp.infection || typeof rp.infection !== 'object') rp.infection = {};
+    if (!Array.isArray(rp.allies)) rp.allies = [];
+    const op = state.campaign.outposts;
+    if (!Array.isArray(op.bases)) op.bases = [];
+    if (!Array.isArray(op.clueLog)) op.clueLog = [];
     return state.campaign;
   }
   function atlantisPlanet(state) { return state.planets.find(p => p.id === 'atlantis') || null; }
@@ -4225,6 +4278,7 @@
       if (!fired && step <= 0) break;
       if (step <= 0 && !fired) break;
     }
+    processReplicators(state, elapsedSec, rng, events);
   }
   function applyCampaignDrift(state, sec, events) {
     if (sec <= 0) return;
@@ -4304,6 +4358,614 @@
       }
     }
   }
+  /* ---------- v36 A: Replikátoři + zbraň Dakary ---------- */
+  const REPLICATOR = { firstDelaySec:3600, nextWaveSec:86400, spreadSec:7200,
+    dakaraEnergy:150, dakaraEnergyOwned:75 };
+  function defaultReplicators() {
+    return { wave:0, active:false, infection:{}, incoming:null,
+      timerSec:REPLICATOR.firstDelaySec, spreadTimerSec:REPLICATOR.spreadSec,
+      parts:0, wavesCleared:0, planetsOccupied:0, allies:[] };
+  }
+  function replicatorPartsNeeded(state) {
+    return 2 + Math.max(1, ensureCampaign(state).replicators.wave);
+  }
+  function infectionOf(state, planetId) {
+    const c = state && state.campaign;
+    if (!c || !c.replicators || !c.replicators.infection) return 0;
+    return clamp(num(c.replicators.infection[planetId]), 0, 100);
+  }
+  function setInfection(state, planetId, value) {
+    const rp = ensureCampaign(state).replicators;
+    const planet = state.planets.find(p => p.id === planetId);
+    let cap = 100;
+    if (planet && planet.status === 'home') cap = 80;
+    if (planetId === 'atlantis') cap = 85;
+    const v = clamp(num(value), 0, cap);
+    if (v <= 0) delete rp.infection[planetId];
+    else rp.infection[planetId] = Math.round(v * 10) / 10;
+    return v;
+  }
+  function infectionTotal(state) {
+    const rp = ensureCampaign(state).replicators;
+    const vals = Object.values(rp.infection);
+    return vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : 0;
+  }
+  /* AI spojenci do společné obrany: blok, aliance/obchodní pakt nebo dobré vztahy.
+     Replikátoři a rasy ve válce s hráčem se nepřidají. */
+  function replicatorAllies(state) {
+    const bloc = playerBlocAllies(state);
+    return (state.aiFactions || [])
+      .filter(f => f.raceId !== 'replicator' && f.raceId !== state.raceId && f.status !== 'war' &&
+        (bloc.includes(f.raceId) || f.status === 'alliance' || f.status === 'trade' ||
+         f.status === 'nonaggression' || f.relation >= 40))
+      .map(f => {
+        const def = raceById(f.raceId, state);
+        const weight = bloc.includes(f.raceId) || f.status === 'alliance' ? 0.12
+          : f.status === 'trade' || f.status === 'nonaggression' ? 0.08 : 0.05;
+        return { raceId:f.raceId, name:def ? def.name : f.raceId, relation:f.relation,
+          status:f.status, inBloc:bloc.includes(f.raceId),
+          contribution:Math.round(num(f.power) * weight) };
+      })
+      .sort((a, b) => b.contribution - a.contribution);
+  }
+  function jointDefense(state, planet) {
+    if (!planet) return { total:0, own:0, allies:0, allyList:[] };
+    const own = (planet.status === 'home' || planet.status === 'owned')
+      ? defensePower(state, planet)
+      : planet.defensePower + Math.round(num((factionOf(state, planet.ownerRaceId) || {}).power) * 0.3);
+    const allyList = replicatorAllies(state);
+    const allies = allyList.reduce((s, a) => s + a.contribution, 0);
+    const rp = ensureCampaign(state).replicators;
+    const fleetBonus = rp.incoming && rp.incoming.planetId === planet.id
+      ? num(rp.incoming.allyBonus) : 0;
+    return { total:own + allies + fleetBonus, own, allies, fleetBonus, allyList };
+  }
+  function gainDakaraPart(state, source, events) {
+    const c = ensureCampaign(state);
+    if (!c.atlantis.unlocked) return false;
+    const rp = c.replicators;
+    const cap = replicatorPartsNeeded(state) + 2;
+    if (rp.parts >= cap) return false;
+    rp.parts++;
+    const text = 'Díl zbraně Dakary získán (' + source + '): ' + rp.parts + ' / ' +
+      replicatorPartsNeeded(state) + '. Po sestavení a nabití energií zbraň vyčistí nákazu Replikátorů.';
+    pushMessage(state, null, 'Díl zbraně Dakary', text, 'event');
+    pushMissionHistory(state, { type:'campaign', title:'Díl zbraně Dakary', text, won:true });
+    if (events) events.push(text);
+    return true;
+  }
+  function replicatorTarget(state, rng) {
+    const rp = ensureCampaign(state).replicators;
+    const candidates = state.planets.filter(p => p.id !== 'halla' &&
+      !(rp.incoming && rp.incoming.planetId === p.id));
+    const asgard = candidates.filter(p => p.ownerRaceId === 'asgard');
+    const mine = candidates.filter(p => p.status === 'owned' && p.id !== 'atlantis');
+    const ai = candidates.filter(p => p.status === 'ai' && p.ownerRaceId !== 'replicator');
+    const pool = rp.wave <= 1 && asgard.length ? asgard
+      : mine.length && rng() < 0.6 ? mine
+      : ai.length ? ai : candidates.filter(p => p.status !== 'home');
+    return pool.length ? pool[Math.floor(rng() * pool.length) % pool.length] : null;
+  }
+  function scheduleReplicatorTarget(state, rng, events) {
+    const c = ensureCampaign(state);
+    const rp = c.replicators;
+    const planet = replicatorTarget(state, rng);
+    if (!planet) return null;
+    const quote = travelQuote(state, planetCoords(state, 'halla'),
+      planetCoords(state, planet.id), { raceId:'replicator' });
+    const travelSec = Math.max(3600, quote.travelSec);
+    const power = Math.round((600 + rp.wave * 350 + playerPower(state) * 0.12) *
+      difficultyDef(state).aggression * (0.85 + rng() * 0.3));
+    rp.incoming = { id:c.seq++, planetId:planet.id, power,
+      remainingSec:travelSec, totalSec:travelSec, evacuated:false, evacuatedPop:0, allyBonus:0 };
+    const joint = jointDefense(state, planet);
+    const text = '⚠ Replikátorská loď (síla ~' + power + ') míří na planetu ' + planet.name +
+      ' (' + planet.galaxy + '), přílet za ' + Math.ceil(travelSec / 60) +
+      ' min. Společná obrana: ' + joint.total + ' (tvá ' + joint.own +
+      ' + spojenci ' + joint.allies + '). Pošli flotilu do společné obrany v Kampani' +
+      (planet.status === 'owned' ? ', evakuuj obyvatelstvo,' : '') +
+      ' nebo sestav zbraň Dakary.';
+    pushMessage(state, 'replicator', 'Varování: Replikátoři', text, 'warning');
+    pushGalaxyNews(state, 'Replikátoři míří na ' + planet.name, text, 'replicators',
+      'replicator', planet.id, true);
+    if (events) events.push(text);
+    return rp.incoming;
+  }
+  function startReplicatorWave(state, rng, events) {
+    const c = ensureCampaign(state);
+    const rp = c.replicators;
+    rp.wave++;
+    rp.active = true;
+    rp.spreadTimerSec = REPLICATOR.spreadSec;
+    rp.allies = replicatorAllies(state).map(a => a.raceId);
+    if (state.planets.some(p => p.id === 'halla'))
+      setInfection(state, 'halla', Math.max(60, infectionOf(state, 'halla')));
+    const text = 'Replikátoři se probudili (vlna ' + rp.wave + '): nákaza se šíří z Hally po ' +
+      'planetách a galaxiích. Asgardi žádají pomoc. Sestav zbraň Dakary z ' +
+      replicatorPartsNeeded(state) + ' dílů (boje, expedice, základny Antiků) a nabij ji ' +
+      REPLICATOR.dakaraEnergy + ' energie. Domovská planeta nikdy trvale nepadne.';
+    pushMessage(state, 'replicator', 'Replikátoři – vlna ' + rp.wave, text, 'warning');
+    pushGalaxyNews(state, 'Replikátoři – vlna ' + rp.wave, text, 'replicators', 'replicator', 'halla', true);
+    pushMissionHistory(state, { type:'campaign', title:'Replikátoři – vlna ' + rp.wave, text, won:false });
+    if (events) events.push(text);
+    scheduleReplicatorTarget(state, rng, events);
+    return rp;
+  }
+  function resolveReplicatorArrival(state, rng, events) {
+    const c = ensureCampaign(state);
+    const rp = c.replicators;
+    const incoming = rp.incoming;
+    rp.incoming = null;
+    if (!incoming) return;
+    const planet = state.planets.find(p => p.id === incoming.planetId);
+    if (!planet) return;
+    const joint = jointDefense(state, planet);
+    let text, won;
+    if (joint.total >= incoming.power) {
+      won = true;
+      setInfection(state, planet.id, infectionOf(state, planet.id) - 30);
+      state.techFragments += 3;
+      state.morale = clamp(state.morale + 4, 10, 100);
+      text = 'Replikátoři odraženi u planety ' + planet.name + ': společná obrana ' + joint.total +
+        ' (tvá ' + joint.own + ' + spojenci ' + joint.allies + ') vs. ' + incoming.power +
+        '. Nákaza planety klesla na ' + Math.round(infectionOf(state, planet.id)) +
+        ' %, kořist 3 fragmenty.';
+      gainDakaraPart(state, 'odražení Replikátorů u ' + planet.name, events);
+    } else {
+      won = false;
+      const before = infectionOf(state, planet.id);
+      const after = setInfection(state, planet.id, before + 45);
+      const popLoss = Math.max(1, Math.round(planet.population * 0.15 *
+        (incoming.evacuated ? 0.25 : 1)));
+      planet.population = Math.max(1, planet.population - popLoss);
+      state.morale = clamp(state.morale - (incoming.evacuated ? 3 : 7), 10, 100);
+      text = 'Replikátoři asimilovali část planety ' + planet.name + ' (společná obrana ' +
+        joint.total + ' vs. ' + incoming.power + '): nákaza ' + Math.round(before) + ' → ' +
+        Math.round(after) + ' %, −' + popLoss + ' tis. obyvatel' +
+        (incoming.evacuated ? ' (evakuace většinu zachránila)' : '') +
+        '. Produkce nakažené planety klesá, dokud nákazu nevyčistí Dakara.';
+      if (after >= 100 && planet.status === 'owned' && planet.id !== 'atlantis') {
+        planet.status = 'ai'; planet.ownerRaceId = 'replicator'; planet.scouted = true;
+        planet.defensePower = Math.max(planet.defensePower, 400);
+        planet.buildQueue = [];
+        rp.planetsOccupied++;
+        setInfection(state, planet.id, 70);
+        text += ' Planeta ' + planet.name + ' je dočasně obsazená Replikátory – po aktivaci ' +
+          'Dakary ji můžeš dobýt zpět. Domovská planeta takto nikdy nepadne.';
+      } else if (planet.id === 'atlantis') {
+        c.atlantis.shield = Math.max(10, c.atlantis.shield - 25);
+        text += ' Štít Atlantis klesl na ' + Math.round(c.atlantis.shield) + ' %, město drží.';
+      }
+    }
+    if (incoming.evacuatedPop > 0) {
+      planet.population += incoming.evacuatedPop;
+      text += ' Evakuovaní obyvatelé se vrátili.';
+    }
+    pushMessage(state, 'replicator', won ? 'Replikátoři odraženi' : 'Asimilace Replikátorů',
+      text, won ? 'event' : 'warning');
+    pushGalaxyNews(state, won ? 'Replikátoři odraženi u ' + planet.name
+      : 'Asimilace planety ' + planet.name, text, 'replicators', 'replicator', planet.id, false);
+    pushMissionHistory(state, { type:'campaign',
+      title:(won ? 'Replikátoři odraženi – ' : 'Asimilace – ') + planet.name,
+      text, planetId:planet.id, won });
+    if (events) events.push(text);
+    rp.spreadTimerSec = Math.min(rp.spreadTimerSec, 3600);
+  }
+  function spreadInfection(state, rng, events) {
+    const rp = ensureCampaign(state).replicators;
+    const infected = Object.keys(rp.infection).filter(id => rp.infection[id] >= 30);
+    if (!infected.length) return;
+    const sourceId = infected[Math.floor(rng() * infected.length) % infected.length];
+    const source = state.planets.find(p => p.id === sourceId);
+    if (!source) return;
+    const candidates = state.planets.filter(p => p.id !== sourceId && p.id !== 'halla' &&
+      infectionOf(state, p.id) < 30);
+    if (!candidates.length) return;
+    const sameGalaxy = candidates.filter(p => p.galaxy === source.galaxy);
+    const pool = sameGalaxy.length && rng() < 0.75 ? sameGalaxy : candidates;
+    const planet = pool[Math.floor(rng() * pool.length) % pool.length];
+    setInfection(state, planet.id, infectionOf(state, planet.id) + 15);
+    const text = 'Nákaza Replikátorů se rozšířila z planety ' + source.name + ' na planetu ' +
+      planet.name + ' (' + planet.galaxy + ', nákaza ' +
+      Math.round(infectionOf(state, planet.id)) + ' %). Produkce planety klesá.';
+    pushMessage(state, 'replicator', 'Nákaza se šíří', text, 'warning');
+    pushGalaxyNews(state, 'Nákaza na planetě ' + planet.name, text, 'replicators',
+      'replicator', planet.id, false);
+    if (events) events.push(text);
+  }
+  function processReplicators(state, elapsedSec, rng, events) {
+    rng = typeof rng === 'function' ? rng : Math.random;
+    const c = ensureCampaign(state);
+    const rp = c.replicators;
+    if (!state.raceId || elapsedSec <= 0) return;
+    if (!rp.active) {
+      if (!c.atlantis.unlocked) return;
+      rp.timerSec -= elapsedSec;
+      if (rp.timerSec <= 0) startReplicatorWave(state, rng, events);
+      return;
+    }
+    /* Offline dopočet po krocích podle časovačů, strop kroků proti duplicitám.
+       Nákaza roste nejvýš o 24 % za jeden offline dopočet a obsazení planety
+       nastane jen po varování a příletu lodi, nikdy z pouhého růstu. */
+    let left = elapsedSec;
+    let growthBudget = 24;
+    let guard = 0;
+    while (left > 0 && guard++ < 24) {
+      const timers = [Math.max(1, rp.spreadTimerSec)];
+      if (rp.incoming) timers.push(Math.max(1, rp.incoming.remainingSec));
+      const step = Math.min(left, Math.min.apply(null, timers));
+      const hours = step / 3600;
+      const allySlow = 1 - Math.min(0.4, replicatorAllies(state).length * 0.05);
+      const growth = Math.min(growthBudget, (2 + rp.wave) * hours * allySlow);
+      growthBudget -= growth;
+      Object.keys(rp.infection).forEach(id => {
+        if (id !== 'halla') setInfection(state, id, infectionOf(state, id) + growth);
+      });
+      ensureCampaign(state).outposts.bases.forEach(b => {
+        b.integrity = clamp(num(b.integrity, 100) - hours * 2, 20, 100);
+      });
+      left -= step;
+      rp.spreadTimerSec -= step;
+      let fired = false;
+      if (rp.incoming) {
+        rp.incoming.remainingSec -= step;
+        if (rp.incoming.remainingSec <= 0) { resolveReplicatorArrival(state, rng, events); fired = true; }
+      }
+      if (rp.spreadTimerSec <= 0) {
+        rp.spreadTimerSec = REPLICATOR.spreadSec;
+        spreadInfection(state, rng, events);
+        if (!rp.incoming) scheduleReplicatorTarget(state, rng, events);
+        fired = true;
+      }
+      if (!fired && step <= 0) break;
+    }
+  }
+  function evacuateReplicatorTarget(state) {
+    const rp = ensureCampaign(state).replicators;
+    const planet = rp.incoming
+      ? state.planets.find(p => p.id === rp.incoming.planetId) : null;
+    if (!planet || (planet.status !== 'home' && planet.status !== 'owned'))
+      return { ok:false, reason:'Evakuovat lze jen tvou ohroženou planetu.' };
+    if (rp.incoming.evacuated) return { ok:false, reason:'Obyvatelstvo už je evakuované.' };
+    if (state.resources.energy < 20) return { ok:false, reason:'Evakuace vyžaduje 20 energie.' };
+    state.resources.energy -= 20;
+    const moved = Math.floor(planet.population * 0.7);
+    planet.population = Math.max(1, planet.population - moved);
+    rp.incoming.evacuated = true; rp.incoming.evacuatedPop = moved;
+    state.morale = clamp(state.morale - 3, 10, 100);
+    const text = 'Evakuace planety ' + planet.name + ' před Replikátory: ' + moved +
+      ' tis. obyvatel je v bezpečí, po útoku se vrátí.';
+    pushMissionHistory(state, { type:'campaign', title:'Evakuace – ' + planet.name,
+      text, planetId:planet.id, won:true });
+    return { ok:true, moved, text };
+  }
+  /* Flotila do společné obrany ohrožené planety (i cizí), po příletu přidá obranu. */
+  function defendPlanet(state, planetId, fleetId, sourceId) {
+    const fleet = state.fleets.find(f => f.id === Number(fleetId));
+    const target = state.planets.find(p => p.id === planetId);
+    const source = state.planets.find(p => p.id === sourceId &&
+        (p.status === 'home' || p.status === 'owned')) || playerPlanets(state)[0];
+    if (!fleet || unitsCount(fleet.units) <= 0) return { ok:false, reason:'Flotila nemá žádné jednotky.' };
+    if (!target) return { ok:false, reason:'Planeta nebyla nalezena.' };
+    if (!source) return { ok:false, reason:'Nemáš žádnou planetu.' };
+    if (source.id === target.id)
+      return { ok:false, reason:'Flotila už je u cílové planety, její obrana se počítá.' };
+    if (!checkMissionCapacity(state)) return { ok:false, reason:'Máš příliš mnoho aktivních misí (max 6).' };
+    const quote = missionQuote(state, source.id, target.id, { units:fleet.units, fleetId:fleet.id });
+    if (state.resources.naquadah < quote.fuel)
+      return { ok:false, reason:'Palivo na společnou obranu: ' + quote.fuel + ' Naquadahu.' };
+    state.resources.naquadah -= quote.fuel;
+    const units = clone(fleet.units);
+    fleet.units = emptyUnits();
+    const mission = newMission(state, { type:'defend', sourceId:source.id, targetId:target.id,
+      fleetId:fleet.id, units, travelSec:quote.travelSec, fuel:quote.fuel });
+    return { ok:true, mission, travelSec:quote.travelSec, fuel:quote.fuel,
+      text:'Flotila letí do společné obrany planety ' + target.name + ', přílet za ' +
+        Math.ceil(quote.travelSec / 60) + ' min.' };
+  }
+  function dakaraEnergyCost(state) {
+    const dakara = state.planets.find(p => p.id === 'dakara');
+    return dakara && (dakara.status === 'home' || dakara.status === 'owned')
+      ? REPLICATOR.dakaraEnergyOwned : REPLICATOR.dakaraEnergy;
+  }
+  function activateDakara(state, events) {
+    const c = ensureCampaign(state);
+    const rp = c.replicators;
+    if (!rp.active) return { ok:false, reason:'Žádná vlna Replikátorů právě neběží.' };
+    const needed = replicatorPartsNeeded(state);
+    if (rp.parts < needed)
+      return { ok:false, reason:'Zbraň Dakary potřebuje ' + needed + ' dílů, máš ' + rp.parts +
+        '. Díly padají z bojů s Replikátory, expedic a základen Antiků.' };
+    const energy = dakaraEnergyCost(state);
+    if (state.resources.energy < energy)
+      return { ok:false, reason:'Aktivace Dakary vyžaduje ' + energy + ' energie' +
+        (energy === REPLICATOR.dakaraEnergy ? ' (s Dakara planetou jen ' +
+          REPLICATOR.dakaraEnergyOwned + ')' : '') + '.' };
+    rp.parts -= needed;
+    state.resources.energy -= energy;
+    const cleared = Object.keys(rp.infection).length;
+    rp.infection = {};
+    state.planets.forEach(p => {
+      if (p.ownerRaceId === 'replicator' && p.id !== 'halla')
+        p.defensePower = Math.max(60, Math.round(p.defensePower / 2));
+    });
+    rp.active = false;
+    rp.incoming = null;
+    rp.wavesCleared++;
+    rp.timerSec = REPLICATOR.nextWaveSec;
+    const reward = { naquadah:1500 + rp.wave * 500, trinium:900 + rp.wave * 300, fragments:8 };
+    addResourceCapped(state, 'naquadah', reward.naquadah);
+    addResourceCapped(state, 'trinium', reward.trinium);
+    state.techFragments += reward.fragments;
+    c.ascension.artifacts += 1;
+    state.morale = clamp(state.morale + 10, 10, 100);
+    replicatorAllies(state).forEach(a => {
+      const f = factionOf(state, a.raceId);
+      if (f) f.relation = clamp(f.relation + 10, -100, 100);
+    });
+    const text = 'Zbraň Dakary aktivována: vlna Replikátorů č. ' + rp.wave +
+      ' je zničena, nákaza vyčištěna na ' + cleared + ' planetách. Odměna ' + reward.naquadah +
+      ' Naq, ' + reward.trinium + ' Tri, ' + reward.fragments +
+      ' fragmentů a artefakt. Obsazené planety můžeš dobýt zpět. Další vlna přijde později, silnější.';
+    pushMessage(state, null, 'Zbraň Dakary', text, 'event');
+    pushGalaxyNews(state, 'Zbraň Dakary zničila Replikátory', text, 'replicators', null, 'dakara', false);
+    pushMissionHistory(state, { type:'campaign', title:'Zbraň Dakary – vlna ' + rp.wave,
+      text, planetId:'dakara', won:true });
+    if (events) events.push(text);
+    return { ok:true, reward, cleared, text };
+  }
+  function replicatorStatus(state) {
+    const c = ensureCampaign(state);
+    const rp = c.replicators;
+    const infected = Object.keys(rp.infection)
+      .map(id => ({ planetId:id, infection:Math.round(rp.infection[id]),
+        planet:state.planets.find(p => p.id === id) || null }))
+      .filter(x => x.planet && x.infection > 0)
+      .sort((a, b) => b.infection - a.infection);
+    const target = rp.incoming
+      ? state.planets.find(p => p.id === rp.incoming.planetId) : null;
+    return { unlocked:c.atlantis.unlocked, active:rp.active, wave:rp.wave,
+      wavesCleared:rp.wavesCleared, timerSec:Math.max(0, Math.round(rp.timerSec)),
+      infection:infected, infectionTotal:infectionTotal(state),
+      incoming:rp.incoming, target,
+      joint:target ? jointDefense(state, target) : null,
+      allies:replicatorAllies(state),
+      parts:rp.parts, partsNeeded:replicatorPartsNeeded(state),
+      dakaraEnergy:dakaraEnergyCost(state),
+      dakaraReady:rp.active && rp.parts >= replicatorPartsNeeded(state),
+      next: !c.atlantis.unlocked ? 'Odemkne se po získání Atlantis.'
+        : rp.active && rp.parts >= replicatorPartsNeeded(state)
+          ? 'Zbraň Dakary je sestavená. Nabij ji ' + dakaraEnergyCost(state) + ' energie a aktivuj.'
+        : rp.active ? 'Sbírej díly Dakary (' + rp.parts + ' / ' + replicatorPartsNeeded(state) +
+            ') z bojů, expedic a základen Antiků a braň ohrožené planety společně se spojenci.'
+        : rp.wavesCleared ? 'Vlna odražena. Další, silnější vlna přijde později – připrav díly Dakary a spojence.'
+          : 'Po Atlantis se probudí Replikátoři. Připrav spojence a hledej díly Dakary.' };
+  }
+
+  /* ---------- v36 C: Základny Antiků ---------- */
+  const OUTPOST_CLUE_STEPS = [
+    'Fragment mapy z nového světa ukazuje směr.',
+    'Expediční záznam potvrzuje antický signál.',
+    'Výzkum rozluštil část adresy základny.',
+    'Poslední stopa určila přesné souřadnice.'
+  ];
+  function defaultOutposts() {
+    return { clues:0, chain:1, revealed:null, bases:[], completed:0, clueLog:[] };
+  }
+  function outpostBonus(state, kind) {
+    const c = state && state.campaign;
+    if (!c || !c.outposts || !Array.isArray(c.outposts.bases)) return 0;
+    const n = c.outposts.bases.filter(b => b.bonus === kind && num(b.integrity, 100) > 20).length;
+    return Math.min(0.15, n * 0.03);
+  }
+  function revealOutpost(state, events) {
+    const op = ensureCampaign(state).outposts;
+    if (op.revealed) return op.revealed;
+    const rng = seededRng((num(state.worldSeed, 1) ^ (op.chain * 0x85ebca6b)) >>> 0);
+    const galaxies = ['Mléčná dráha', 'Pegasus', 'Ida'];
+    const galaxy = galaxies[(op.chain - 1) % galaxies.length];
+    op.revealed = { id:'outpost-' + op.chain,
+      name:'Ztracená základna Antiků ' + op.chain, galaxy,
+      x:Math.round(10 + rng() * 80), y:Math.round(8 + rng() * 48),
+      sector:'Neznámý sektor', droneDefense:500 + op.chain * 250,
+      risk:op.chain >= 3 ? 'high' : op.chain === 2 ? 'medium' : 'low' };
+    const info = distanceFromHome(state, op.revealed);
+    const text = 'Řetěz stop dokončen: odhalena ' + op.revealed.name + ' (' + galaxy +
+      '), let od domovské ' + Math.ceil((info ? info.travelSec : 0) / 60) +
+      ' min. Základnu brání drony (síla ~' + op.revealed.droneDefense +
+      '). Vyšli expedici z Kampaně.';
+    pushMessage(state, null, 'Základna Antiků odhalena', text, 'event');
+    pushGalaxyNews(state, 'Odhalena základna Antiků', text, 'discovery', null, null, false);
+    pushMissionHistory(state, { type:'campaign', title:'Základna Antiků odhalena', text, won:true });
+    if (events) events.push(text);
+    return op.revealed;
+  }
+  function gainOutpostClue(state, source, events) {
+    const op = ensureCampaign(state).outposts;
+    if (op.revealed || op.clues >= 4) return false;
+    op.clues++;
+    op.clueLog.unshift({ source:String(source || 'nález').slice(0, 60), clues:op.clues });
+    op.clueLog = op.clueLog.slice(0, 8);
+    const text = 'Stopa k základně Antiků ' + op.clues + ' / 4 (' + source + '): ' +
+      OUTPOST_CLUE_STEPS[op.clues - 1] +
+      (op.clues < 4 ? ' Další stopu hledej v nových světech, expedicích a výzkumu.' : '');
+    pushMessage(state, null, 'Stopa k základně Antiků', text, 'event');
+    if (events) events.push(text);
+    if (op.clues >= 4) revealOutpost(state, events);
+    return true;
+  }
+  function launchOutpostExpedition(state, shipCount, heroId, sourceId) {
+    const op = ensureCampaign(state).outposts;
+    const target = op.revealed;
+    const source = state.planets.find(p => p.id === sourceId &&
+        (p.status === 'home' || p.status === 'owned')) || playerPlanets(state)[0];
+    shipCount = Math.floor(num(shipCount, 1));
+    if (!target) return { ok:false, reason:'Základna Antiků ještě není odhalená. Nasbírej 4 stopy.' };
+    if (!source) return { ok:false, reason:'Nemáš žádnou planetu.' };
+    if (shipCount < 1 || shipCount > 20) return { ok:false, reason:'Počet lodí musí být 1–20.' };
+    if ((state.missions || []).some(m => m.type === 'outpost' && m.phase === 'outbound'))
+      return { ok:false, reason:'Expedice na základnu Antiků už letí.' };
+    if (expeditionShipsAvailable(state) < shipCount)
+      return { ok:false, reason:'Nemáš tolik lodí. K dispozici: ' + expeditionShipsAvailable(state) + '.' };
+    const hero = heroId ? (state.heroes || []).find(h => h.id === heroId) : null;
+    if (heroId && !hero) return { ok:false, reason:'Hrdina nebyl nalezen.' };
+    if (!checkMissionCapacity(state)) return { ok:false, reason:'Máš příliš mnoho aktivních misí (max 6).' };
+    const units = emptyUnits();
+    let need = shipCount;
+    const pools = [state.reserveUnits].concat(state.fleets.map(f => f.units));
+    ['ship','universal','capital'].forEach(k => {
+      pools.forEach(pool => {
+        const take = Math.min(need, pool[k] || 0);
+        if (take > 0) { pool[k] -= take; units[k] += take; need -= take; }
+      });
+    });
+    const quote = travelQuote(state, planetCoords(state, source.id),
+      { x:target.x, y:target.y, galaxy:target.galaxy },
+      { units, heroId:hero ? hero.id : null, expedition:true });
+    if (state.resources.naquadah < quote.fuel) {
+      addUnits(state.reserveUnits, units);
+      return { ok:false, reason:'Palivo na expedici: ' + quote.fuel + ' Naquadahu.' };
+    }
+    state.resources.naquadah -= quote.fuel;
+    const mission = newMission(state, { type:'outpost', sourceId:source.id, targetId:null,
+      outpostId:target.id, anomalyName:target.name, risk:target.risk,
+      targetX:target.x, targetY:target.y, targetGalaxy:target.galaxy,
+      heroId:hero ? hero.id : null, units, travelSec:quote.travelSec, fuel:quote.fuel });
+    return { ok:true, mission, travelSec:quote.travelSec, fuel:quote.fuel,
+      text:'Expedice na ' + target.name + ' vyrazila, přílet za ' +
+        Math.ceil(quote.travelSec / 60) + ' min. Obrana drony ~' + target.droneDefense + '.' };
+  }
+  function resolveOutpostArrival(state, mission, rng, events) {
+    const c = ensureCampaign(state);
+    const op = c.outposts;
+    const target = op.revealed;
+    if (!target || target.id !== mission.outpostId) {
+      const text = 'Expedice dorazila, základna Antiků už ale není na souřadnicích. Lodě se vrací.';
+      pushMissionHistory(state, { type:'outpost', title:'Základna Antiků nenalezena', text, won:false });
+      events.push(text);
+      return;
+    }
+    const hero = mission.heroId ? (state.heroes || []).find(h => h.id === mission.heroId) : null;
+    const heroBonus = hero ? 1 + 0.04 + (clamp(hero.level, 1, 10) - 1) * 0.015 : 1;
+    const power = Math.floor(unitsPower(state, mission.units, true) * heroBonus * (0.9 + rng() * 0.2));
+    const defense = target.droneDefense;
+    const won = power >= defense;
+    let text, loot = null;
+    if (won) {
+      const bonus = op.completed % 2 === 0 ? 'production' : 'science';
+      const base = { id:target.id, name:target.name, galaxy:target.galaxy,
+        x:target.x, y:target.y, bonus, integrity:100 };
+      op.bases.push(base);
+      op.completed++;
+      op.clues = 0;
+      op.chain++;
+      op.revealed = null;
+      loot = { naquadah:800, trinium:500, fragments:6 };
+      addResourceCapped(state, 'naquadah', loot.naquadah);
+      addResourceCapped(state, 'trinium', loot.trinium);
+      state.techFragments += loot.fragments;
+      c.ascension.artifacts += 1;
+      gainKnowledge(state, 6, events);
+      let zpmText = '';
+      if (c.atlantis.unlocked && c.atlantis.zpm < CAMPAIGN.zpmMax) {
+        c.atlantis.zpm++;
+        if (!c.atlantis.zpmCharge) c.atlantis.zpmCharge = 100;
+        loot.zpm = 1;
+        zpmText = ' Funkční ZPM pro Atlantis (celkem ' + c.atlantis.zpm + ')!';
+      } else {
+        state.techFragments += 4;
+        loot.fragments += 4;
+        zpmText = ' ZPM stopa navíc: +4 fragmenty (ZPM už máš maximum).';
+      }
+      text = 'Základna Antiků obsazena: ' + base.name + ' (' + base.galaxy +
+        ', síla ' + power + ' vs. drony ' + defense + '). Trvalý bonus ' +
+        (bonus === 'production' ? 'produkce +3 %' : 'věda +3 %') +
+        ', obrana planet +30, kořist ' + loot.naquadah + ' Naq, ' + loot.trinium + ' Tri, ' +
+        loot.fragments + ' fragmentů a artefakt.' + zpmText +
+        ' Další řetěz stop začíná v nových světech, expedicích a výzkumu.';
+      gainDakaraPart(state, 'základna Antiků ' + base.name, events);
+      recordAction(state, 'expedition', 1);
+    } else {
+      const ratio = clamp(0.15 + defense / Math.max(1, power) * 0.15, 0.15, 0.5);
+      const losses = applyLosses(mission.units, ratio * techEffects(state).lossFactor, false);
+      target.droneDefense = Math.max(100, Math.round(target.droneDefense * 0.8));
+      text = 'Drony základny Antiků expedici odrazily (síla ' + power + ' vs. ' + defense +
+        '). Ztráty: ' + unitsCount(losses) + ' lodí. Obrana drony zeslábla na ~' +
+        target.droneDefense + ', zkus to znovu se silnější flotilou.';
+      if (hero && rng() < 0.4) injureHero(state, hero, 1800, events);
+      state.stats.losses += unitsCount(losses);
+    }
+    if (hero) {
+      hero.xp += won ? 30 : 10;
+      while (hero.level < 10 && hero.xp >= hero.level * 100) { hero.xp -= hero.level * 100; hero.level++; }
+    }
+    pushMessage(state, null, won ? 'Základna Antiků obsazena' : 'Základna Antiků bráněna',
+      text, won ? 'event' : 'warning');
+    pushGalaxyNews(state, won ? 'Obsazena základna Antiků' : 'Expedice na základnu odražena',
+      text, 'discovery', null, null, false);
+    pushMissionHistory(state, { type:'outpost',
+      title:(won ? 'Základna obsazena – ' : 'Základna bráněna – ') + target.name,
+      text, loot, won });
+    events.push(text);
+  }
+  function repairOutpost(state, baseId) {
+    const op = ensureCampaign(state).outposts;
+    const base = op.bases.find(b => b.id === baseId);
+    if (!base) return { ok:false, reason:'Základna Antiků nebyla nalezena.' };
+    if (num(base.integrity, 100) >= 100) return { ok:false, reason:'Základna je v plné integritě.' };
+    if (state.resources.naquadah < 300 || state.resources.energy < 20)
+      return { ok:false, reason:'Oprava základny vyžaduje 300 Naq a 20 energie.' };
+    state.resources.naquadah -= 300;
+    state.resources.energy -= 20;
+    base.integrity = clamp(num(base.integrity, 100) + 50, 0, 100);
+    return { ok:true, integrity:Math.round(base.integrity),
+      text:'Základna ' + base.name + ' opravena na integritu ' + Math.round(base.integrity) + ' %.' };
+  }
+  function defendOutpost(state, baseId, fleetId, sourceId) {
+    const op = ensureCampaign(state).outposts;
+    const base = op.bases.find(b => b.id === baseId);
+    if (!base) return { ok:false, reason:'Základna Antiků nebyla nalezena.' };
+    const fleet = state.fleets.find(f => f.id === Number(fleetId));
+    const source = state.planets.find(p => p.id === sourceId &&
+        (p.status === 'home' || p.status === 'owned')) || playerPlanets(state)[0];
+    if (!fleet || unitsCount(fleet.units) <= 0) return { ok:false, reason:'Flotila nemá žádné jednotky.' };
+    if (!source) return { ok:false, reason:'Nemáš žádnou planetu.' };
+    if (!checkMissionCapacity(state)) return { ok:false, reason:'Máš příliš mnoho aktivních misí (max 6).' };
+    const quote = travelQuote(state, planetCoords(state, source.id),
+      { x:base.x, y:base.y, galaxy:base.galaxy }, { units:fleet.units, fleetId:fleet.id });
+    if (state.resources.naquadah < quote.fuel)
+      return { ok:false, reason:'Palivo na obranu základny: ' + quote.fuel + ' Naquadahu.' };
+    state.resources.naquadah -= quote.fuel;
+    const units = clone(fleet.units);
+    fleet.units = emptyUnits();
+    const mission = newMission(state, { type:'defend', sourceId:source.id, targetId:null,
+      outpostId:base.id, anomalyName:base.name, fleetId:fleet.id, units,
+      travelSec:quote.travelSec, fuel:quote.fuel,
+      targetX:base.x, targetY:base.y, targetGalaxy:base.galaxy });
+    return { ok:true, mission, travelSec:quote.travelSec, fuel:quote.fuel,
+      text:'Flotila letí bránit základnu ' + base.name + ', přílet za ' +
+        Math.ceil(quote.travelSec / 60) + ' min.' };
+  }
+  function outpostStatus(state) {
+    const op = ensureCampaign(state).outposts;
+    const revealed = op.revealed
+      ? { ...op.revealed, info:distanceFromHome(state, op.revealed) } : null;
+    return { clues:op.clues, cluesNeeded:4, chain:op.chain, completed:op.completed,
+      steps:OUTPOST_CLUE_STEPS, clueLog:op.clueLog, revealed,
+      bases:op.bases.map(b => ({ ...b, integrity:Math.round(num(b.integrity, 100)),
+        info:distanceFromHome(state, b) })),
+      productionBonus:outpostBonus(state, 'production'),
+      scienceBonus:outpostBonus(state, 'science'),
+      next: revealed ? 'Vyšli expedici na ' + revealed.name + ' (drony ~' +
+          revealed.droneDefense + ', let od domovské ' +
+          Math.ceil((revealed.info ? revealed.info.travelSec : 0) / 60) + ' min).'
+        : 'Stopa ' + op.clues + ' / 4. Další krok: ' +
+          (op.clues === 0 ? 'objev nový sektor sondou (Planety → Nové světy).'
+            : op.clues === 1 ? 'dokonči expedici k anomálii.'
+            : op.clues === 2 ? 'dokonči výzkum, nejlépe průzkumný.'
+            : 'objev sektor, expedici nebo výzkum – poslední stopa odhalí souřadnice.') };
+  }
+
   function campaignStatus(state) {
     const c = ensureCampaign(state);
     const req = atlantisRequirements(state);
@@ -4342,7 +5004,8 @@
           : c.destiny.icarusBuild ? 'Icarus se staví, hotovo za ' +
               Math.ceil(c.destiny.icarusBuild.remainingSec / 60) + ' min.'
           : 'Nabij Icarus na ' + CAMPAIGN.icarusChargeNeeded + ' a připrav 1 ZPM, pak vytoč devátý chevron.' },
-      pendingChoice: c.pendingChoice ? campaignChoiceDef(c.pendingChoice.id) : null
+      pendingChoice: c.pendingChoice ? campaignChoiceDef(c.pendingChoice.id) : null,
+      replicators: replicatorStatus(state), outposts: outpostStatus(state)
     };
   }
   function sanitizeCampaign(saved, state) {
@@ -4421,6 +5084,66 @@
     if (c.destiny.won) c.destiny.signal = 100;
     c.destiny.jumpTimerSec = c.destiny.dialed
       ? clamp(Math.round(num(d.jumpTimerSec, CAMPAIGN.destinyJumpSec)), 1, 86400) : 0;
+    const rp36 = saved.replicators && typeof saved.replicators === 'object' ? saved.replicators : {};
+    c.replicators.wave = clamp(Math.floor(num(rp36.wave)), 0, 999);
+    c.replicators.active = rp36.active === true && c.atlantis.unlocked;
+    c.replicators.timerSec = clamp(Math.round(num(rp36.timerSec, REPLICATOR.firstDelaySec)), 0, 604800);
+    c.replicators.spreadTimerSec = clamp(Math.round(num(rp36.spreadTimerSec, REPLICATOR.spreadSec)), 1, 86400);
+    c.replicators.parts = clamp(Math.floor(num(rp36.parts)), 0, 20);
+    c.replicators.wavesCleared = clamp(Math.floor(num(rp36.wavesCleared)), 0, 999);
+    c.replicators.planetsOccupied = clamp(Math.floor(num(rp36.planetsOccupied)), 0, 999);
+    c.replicators.allies = Array.isArray(rp36.allies)
+      ? rp36.allies.filter(id => raceById(id, state)).slice(0, 22) : [];
+    if (rp36.infection && typeof rp36.infection === 'object') {
+      Object.keys(rp36.infection).forEach(k => {
+        if (state.planets.some(pl => pl.id === k))
+          setInfection({ ...state, campaign:c }, k, num(rp36.infection[k]));
+      });
+    }
+    c.replicators.incoming = (c.replicators.active && rp36.incoming &&
+        state.planets.some(pl => pl.id === rp36.incoming.planetId) &&
+        num(rp36.incoming.remainingSec) > 0)
+      ? { id:Math.max(1, Math.floor(num(rp36.incoming.id, c.seq++))),
+          planetId:rp36.incoming.planetId,
+          power:clamp(Math.round(num(rp36.incoming.power, 800)), 1, 1000000),
+          remainingSec:clamp(num(rp36.incoming.remainingSec), 1, 86400),
+          totalSec:clamp(num(rp36.incoming.totalSec, rp36.incoming.remainingSec), 1, 86400),
+          evacuated:rp36.incoming.evacuated === true,
+          evacuatedPop:clamp(Math.floor(num(rp36.incoming.evacuatedPop)), 0, 10000),
+          allyBonus:clamp(Math.round(num(rp36.incoming.allyBonus)), 0, 1000000) }
+      : null;
+    const op36 = saved.outposts && typeof saved.outposts === 'object' ? saved.outposts : {};
+    c.outposts.clues = clamp(Math.floor(num(op36.clues)), 0, 4);
+    c.outposts.chain = clamp(Math.floor(num(op36.chain, 1)), 1, 999);
+    c.outposts.completed = clamp(Math.floor(num(op36.completed)), 0, 999);
+    c.outposts.clueLog = Array.isArray(op36.clueLog)
+      ? op36.clueLog.filter(x => x && typeof x === 'object').slice(0, 8)
+          .map(x => ({ source:String(x.source || 'nález').slice(0, 60),
+            clues:clamp(Math.floor(num(x.clues)), 0, 4) })) : [];
+    const cleanBase = b => (b && typeof b.id === 'string' && b.id.startsWith('outpost-'))
+      ? { id:b.id.slice(0, 40),
+          name:typeof b.name === 'string' && b.name ? b.name.slice(0, 60) : 'Základna Antiků',
+          galaxy:['Mléčná dráha','Pegasus','Ida'].includes(b.galaxy) ? b.galaxy : 'Mléčná dráha',
+          x:clamp(num(b.x, 50), 2, 98), y:clamp(num(b.y, 34), 4, 64),
+          bonus:b.bonus === 'science' ? 'science' : 'production',
+          integrity:clamp(num(b.integrity, 100), 0, 100) } : null;
+    c.outposts.bases = Array.isArray(op36.bases)
+      ? op36.bases.map(cleanBase).filter(Boolean).slice(0, 12)
+          .filter((b, i, arr) => arr.findIndex(x => x.id === b.id) === i) : [];
+    c.outposts.revealed = (op36.revealed && typeof op36.revealed === 'object' &&
+        typeof op36.revealed.id === 'string' && op36.revealed.id.startsWith('outpost-') &&
+        !c.outposts.bases.some(b => b.id === op36.revealed.id))
+      ? { id:op36.revealed.id.slice(0, 40),
+          name:typeof op36.revealed.name === 'string' && op36.revealed.name
+            ? op36.revealed.name.slice(0, 60) : 'Ztracená základna Antiků',
+          galaxy:['Mléčná dráha','Pegasus','Ida'].includes(op36.revealed.galaxy)
+            ? op36.revealed.galaxy : 'Mléčná dráha',
+          x:clamp(num(op36.revealed.x, 50), 2, 98), y:clamp(num(op36.revealed.y, 34), 4, 64),
+          sector:'Neznámý sektor',
+          droneDefense:clamp(Math.round(num(op36.revealed.droneDefense, 750)), 50, 1000000),
+          risk:RISK_LABEL[op36.revealed.risk] ? op36.revealed.risk : 'medium' }
+      : null;
+    if (c.outposts.revealed) c.outposts.clues = 4;
     c.pendingChoice = (saved.pendingChoice && campaignChoiceDef(saved.pendingChoice.id))
       ? { id:saved.pendingChoice.id, kind:campaignChoiceDef(saved.pendingChoice.id).kind } : null;
     c.choiceTimerSec = clamp(Math.round(num(saved.choiceTimerSec, 1800)), 0, 86400);
@@ -4503,7 +5226,9 @@
     { id:'trader', name:'Obchodník', desc:'Obchoduj 20×.', metric:'trades', target:20, reward:{ naquadah:1000, trinium:1000 } },
     { id:'defender', name:'Obránce', desc:'Odraz 3 útoky AI.', metric:'defensesWon', target:3, reward:{ naquadah:1000, trinium:600, fragments:4 } },
     { id:'ascended', name:'Povznesený', desc:'Dosáhni povznesení v kampani.', metric:'ascended', target:1, reward:{ naquadah:2000, trinium:1200, fragments:10 } },
-    { id:'destiny', name:'Signál Destiny', desc:'Rozlušti signál z počátku vesmíru.', metric:'destinyWon', target:1, reward:{ naquadah:3000, trinium:1800, fragments:12 } }
+    { id:'destiny', name:'Signál Destiny', desc:'Rozlušti signál z počátku vesmíru.', metric:'destinyWon', target:1, reward:{ naquadah:3000, trinium:1800, fragments:12 } },
+    { id:'dakara', name:'Zbraň Dakary', desc:'Aktivuj zbraň Dakary proti Replikátorům.', metric:'dakaraWaves', target:1, reward:{ naquadah:2500, trinium:1500, fragments:10 } },
+    { id:'outpost', name:'Základna Antiků', desc:'Obsad ztracenou základnu Antiků.', metric:'outposts', target:1, reward:{ naquadah:1800, trinium:1100, fragments:8 } }
   ];
   const EVENT_DEFS = [
     { id:'replicators', title:'Replikátoři', text:'Replikátoři napadli tvou loděnici. Zničit je, nebo je studovat?',
@@ -4682,6 +5407,8 @@
     if (metric === 'rank1') return raceRanking(state, 'score').playerRank === 1 ? 1 : 0;
     if (metric === 'ascended') return ensureCampaign(state).ascension.ascended ? 1 : 0;
     if (metric === 'destinyWon') return ensureCampaign(state).destiny.won ? 1 : 0;
+    if (metric === 'dakaraWaves') return ensureCampaign(state).replicators.wavesCleared;
+    if (metric === 'outposts') return ensureCampaign(state).outposts.completed;
     return num(state.stats[metric]);
   }
   function milestoneStatus(state) {
@@ -4925,7 +5652,8 @@
   }
   function classifyNotification(text) {
     const t = String(text || '');
-    if (/sklizeň|míří na|radar|útok|napadl|převor|odtržení|ztracena|padla/i.test(t)) return 'attacks';
+    if (/sklizeň|míří na|radar|útok|napadl|převor|odtržení|ztracena|padla|replikátor|nákaza|asimil/i.test(t)) return 'attacks';
+    if (/základna Antiků|stopa|Dakara/i.test(t)) return 'messages';
     if (/^Stavba dokončena|^Výroba dokončena|^Výzkum dokončen/i.test(t)) return 'buildings';
     if (/úkol|úspěch|milník|odměna/i.test(t)) return 'tasks';
     if (/nabídka|zpráva|událost|navrhují|diplomat|nová rasa|rozhodnutí čeká/i.test(t)) return 'messages';
@@ -5852,6 +6580,7 @@
     pushMissionHistory(state, { type:'discovery', title:'Objeven ' + sector.name, text, planetId:planets[0].id, loot:reward, won:true });
     pushGalaxyNews(state, 'Objeven ' + sector.name, text, 'discovery', null, planets[0].id, false);
     if (events) events.push(text);
+    gainOutpostClue(state, 'nový sektor ' + sector.name, events);
     return { ...sector, planets:planets.map(pl => pl.id), reward, text };
   }
   function discoverNextSector(state, galaxy, events, sourceLabel) {
@@ -6173,7 +6902,7 @@
       return { ok: false, reason: 'Soubor/kód není platný JSON. Uložená hra zůstala beze změny.' };
     }
     const saved = data && data.app === 'stellar-command' && data.state ? data.state : data;
-    const known = [VERSION, 'v35', 'v34', 'v33', 'v32.1', 'v32', 'v31.1', 'v31', 'v30', 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'];
+    const known = [VERSION, 'v35.1', 'v35', 'v34', 'v33', 'v32.1', 'v32', 'v31.1', 'v31', 'v30', 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'];
     if (!saved || typeof saved !== 'object' || Array.isArray(saved) || !known.includes(saved.version) ||
         !Array.isArray(saved.planets) || !saved.planets.length ||
         !saved.resources || typeof saved.resources !== 'object' ||
@@ -6225,6 +6954,11 @@
     evacuatePlanet, studyArtifact, gainKnowledge, oriFaithTotal, intervenePrior, confrontOri,
     destinyRequirements, buildIcarus, chargeIcarus, dialNinthChevron, resupplyDestiny,
     chooseCampaignOption, processCampaign,
+    REPLICATOR, OUTPOST_CLUE_STEPS, infectionOf, infectionTotal, replicatorAllies,
+    jointDefense, gainDakaraPart, replicatorPartsNeeded, startReplicatorWave,
+    processReplicators, evacuateReplicatorTarget, defendPlanet, dakaraEnergyCost,
+    activateDakara, replicatorStatus, gainOutpostClue, revealOutpost,
+    launchOutpostExpedition, repairOutpost, defendOutpost, outpostStatus, outpostBonus,
     DIFFICULTIES, TASK_DEFS, WEEKLY_TASK, MILESTONES, ACHIEVEMENTS, EVENT_DEFS,
     HERO_ABILITIES, EQUIPMENT, EQUIPMENT_KEYS, ensureV30, recordAction, claimTask,
     milestoneStatus, achievementStatus, claimMilestone, claimAchievement, statistics,

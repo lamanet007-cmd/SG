@@ -1,7 +1,7 @@
 # Stellar Command – Velení SGC
 
 Česká browserová strategická hra ve světě Hvězdné brány, inspirovaná SGWG
-(Stargate Webgame) a přizpůsobená na mobil. Aktuální verze **35**.
+(Stargate Webgame) a přizpůsobená na mobil. Aktuální verze **36**.
 
 **Hraj online:** https://lamanet007-cmd.github.io/SG/ (GitHub Pages, zdarma,
 bez vlastního build workflow a bez artefaktů).
@@ -317,6 +317,22 @@ Node server (`npm start`) zůstává jen pro vývoj.
   s novým startem, nebo volné pokračování. Nic se nemaže bez potvrzení.
 - **Save:** klíč v34, migrace z v33 i starších zachová postup, export/import
   přenáší i galaxii a sezónu.
+
+## Verze 36 – Replikátoři a základny Antiků
+- **Replikátoři (A):** po Atlantis se probudí vlna Replikátorů, nákaza se šíří
+  po planetách a galaxiích, snižuje produkci a po varování může planetu
+  dočasně obsadit (domovská nikdy trvale nepadne). Spojenci z bloku, paktů
+  a dobrých vztahů přidávají obranu, flotilu lze poslat do společné obrany
+  i na cizí planetu, obyvatelstvo evakuovat. Díly zbraně Dakary padají
+  z bojů, expedic a základen Antiků; aktivace za energii nákazu vyčistí,
+  dá odměnu a úspěch, další vlna přijde později silnější.
+- **Základny Antiků (C):** řetěz 4 stop z nových světů, expedic a výzkumu,
+  každý krok ukazuje další. Po dokončení se odhalí ztracená základna
+  s časem letu od domovské, expedice s flotilou a hrdinou proti dronům.
+  Odměna ZPM, díl Dakary, artefakt, poznání a trvalý bonus základny,
+  kterou lze opravovat a bránit flotilou. Další řetěz později.
+- **Save:** klíč v36, migrace z v35.1 i starších zachová postup,
+  export/import přenáší i Replikátory a základny.
 
 ## Verze 35.1 – správce bez výroby armády, hromadná výroba
 - **Správce budov** už nikdy automaticky nevyrábí jednotky, v žádném plánu.

@@ -1,6 +1,7 @@
 'use strict';
-/* Stellar Command v35.1 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
-const SAVE_KEY = 'stellar_save_v35_1';
+/* Stellar Command v36 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
+const SAVE_KEY = 'stellar_save_v36';
+const V35_1_KEY = 'stellar_save_v35_1';
 const V35_KEY = 'stellar_save_v35';
 const V34_KEY = 'stellar_save_v34';
 const V33_KEY = 'stellar_save_v33';
@@ -8,7 +9,7 @@ const V32_KEY = 'stellar_save_v32';
 const V31_KEY = 'stellar_save_v31';
 const V30_KEY = 'stellar_save_v30';
 const V27_KEY = 'stellar_save_v27';
-const OLD_KEYS = [V35_KEY, V34_KEY, V33_KEY, V32_KEY, V31_KEY, V30_KEY, V27_KEY, 'stellar_save_v26', 'stellar_save_v25', 'stellar_save_v24', 'stellar_save_v23', 'stellar_save_v21', 'stellar_save_v20', 'stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
+const OLD_KEYS = [V35_1_KEY, V35_KEY, V34_KEY, V33_KEY, V32_KEY, V31_KEY, V30_KEY, V27_KEY, 'stellar_save_v26', 'stellar_save_v25', 'stellar_save_v24', 'stellar_save_v23', 'stellar_save_v21', 'stellar_save_v20', 'stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
 let state = null;
 let gameConfig = null;
 let tickHandle = null;
@@ -24,7 +25,8 @@ const ui = {
   researchTab: 'tree', projectInvest: 5,
   shieldEnergy: 40, droneQty: 10, icarusChargeQty: 100, destinySupplyQty: 1,
   challengeCodeInput: '', resultCodeInput: '', comparedResult: null,
-  bulkUnit: 'infantry', bulkQty: 20, bulkPlanetId: 'all'
+  bulkUnit: 'infantry', bulkQty: 20, bulkPlanetId: 'all',
+  outpostShips: 3, outpostHeroId: '', defendFleetId: 1
 };
 const $ = id => document.getElementById(id);
 const fmt = n => Math.floor(Number(n) || 0).toLocaleString('cs-CZ');
@@ -429,6 +431,21 @@ function pendingNotificationItems() {
       text:'⚠ Sklizeň Wraithů míří na planetu ' + (planet ? planet.name : '?') +
         ', přílet za ' + fmtTime(culling.remainingSec) + '.' });
   });
+  if (camp.replicators.incoming) {
+    const planet = camp.replicators.target;
+    items.push({ key:'replicator:' + camp.replicators.incoming.id, category:'attacks',
+      critical:true, tab:'campaign',
+      text:'⚠ Replikátorská loď míří na planetu ' + (planet ? planet.name : '?') +
+        ', přílet za ' + fmtTime(camp.replicators.incoming.remainingSec) +
+        '. Společná obrana v Kampani.' });
+  }
+  if (camp.replicators.dakaraReady)
+    items.push({ key:'dakara-ready:' + camp.replicators.wave, category:'messages',
+      tab:'campaign', text:'Zbraň Dakary je sestavená. Aktivuj ji v Kampani.' });
+  if (camp.outposts.revealed)
+    items.push({ key:'outpost:' + camp.outposts.revealed.id, category:'messages',
+      tab:'campaign', text:'Základna Antiků odhalena: ' + camp.outposts.revealed.name +
+        '. Expedici vyšli v Kampani.' });
   const pending = GameCore.pendingEvent(state);
   if (pending) items.push({ key:'event-pending:' + state.event.seq + ':' + pending.id,
     category:'messages', tab:'home', text:'Událost čeká na rozhodnutí: ' + pending.title + '.' });
@@ -442,6 +459,17 @@ function pendingNotificationItems() {
       items.push({ key:'achievement:' + a.id, category:'tasks', tab:'home',
         text:'Úspěch splněn: ' + a.name + '. Odměna čeká na Domů.' });
   });
+  if (campaign.replicators.incoming) {
+    attention.push({ label:'⚠ Replikátoři míří na ' +
+      (campaign.replicators.target ? campaign.replicators.target.name : 'planetu'),
+      detail:'Společná obrana a díly Dakary v Kampani.',
+      action:() => switchTab('campaign') });
+  }
+  if (campaign.outposts.revealed) {
+    attention.push({ label:'✦ Základna Antiků odhalena',
+      detail:campaign.outposts.revealed.name + ' – expedice v Kampani.',
+      action:() => switchTab('campaign') });
+  }
   const galaxy = GameCore.galaxyStatus(state);
   if (galaxy.council.pending) items.push({ key:'council:' + galaxy.council.pending.id,
     category:'messages', tab:'home',
@@ -1306,6 +1334,25 @@ function campaignWarnings(parent) {
       ' šíří víru (' + fmt(state.campaign.ascension.faith[prior.planetId] || 0) +
       ' %). Při 100 % se planeta přidá k Ori – zasáhni v Kampani.');
   });
+  if (camp.replicators.incoming) {
+    const target = camp.replicators.target;
+    liveText(parent, '', () => '⚠ Replikátorská loď (síla ~' +
+      state.campaign.replicators.incoming.power + ') míří na planetu ' +
+      (target ? target.name : '?') + ', přílet za ' +
+      fmtTime(state.campaign.replicators.incoming.remainingSec) +
+      '. Společná obrana: ' + fmt(GameCore.jointDefense(state, target).total) +
+      '. Braň v Kampani, díly Dakary ' + camp.replicators.parts + ' / ' +
+      camp.replicators.partsNeeded + '.');
+  } else if (camp.replicators.active) {
+    add(parent, node('p', '', '⚠ Replikátoři vlna ' + camp.replicators.wave +
+      ': průměrná nákaza ' + camp.replicators.infectionTotal + ' %, díly Dakary ' +
+      camp.replicators.parts + ' / ' + camp.replicators.partsNeeded + ' – řeš v Kampani.'));
+  }
+  if (camp.outposts.revealed)
+    add(parent, node('p', '', '✦ ' + camp.outposts.revealed.name + ' odhalena (' +
+      camp.outposts.revealed.galaxy + ', let od domovské ' +
+      fmtTime(camp.outposts.revealed.info ? camp.outposts.revealed.info.travelSec : 0) +
+      ') – expedice v Kampani.'));
   if (camp.pendingChoice)
     add(parent, node('p', '', 'Rozhodnutí čeká: ' + camp.pendingChoice.title + ' – rozhodni v Kampani.'));
   return camp;
@@ -1324,8 +1371,18 @@ function renderCampaignHome(parent) {
     : camp.destiny.dialed ? 'signál ' + camp.destiny.signal + ' % · skoky ' + camp.destiny.jumps
     : camp.destiny.icarusBuilt ? 'Icarus stojí, náboj ' + camp.destiny.icarusCharge + '/' + camp.destiny.chargeNeeded
     : 'zatím zamčeno');
+  row(c, 'IV. Replikátoři', camp.replicators.active
+    ? 'vlna ' + camp.replicators.wave + ' · nákaza ' + camp.replicators.infectionTotal +
+      ' % · díly Dakary ' + camp.replicators.parts + '/' + camp.replicators.partsNeeded
+    : camp.replicators.wavesCleared ? 'vlny odraženy: ' + camp.replicators.wavesCleared
+    : camp.replicators.unlocked ? 'probudí se po Atlantis' : 'odemkne se po Atlantis');
+  row(c, 'V. Základny Antiků', camp.outposts.revealed
+    ? 'odhalena: ' + camp.outposts.revealed.name
+    : 'stopy ' + camp.outposts.clues + '/4 · obsazeno základen: ' + camp.outposts.completed);
   add(c, node('p', 'muted', 'Další krok: ' +
-    (!camp.atlantis.unlocked ? camp.atlantis.next
+    (camp.replicators.active ? camp.replicators.next
+      : camp.outposts.revealed ? camp.outposts.next
+      : !camp.atlantis.unlocked ? camp.atlantis.next
       : !camp.destiny.dialed && camp.destiny.unlocked ? camp.destiny.next
       : camp.ascension.next)));
   add(c, button('Otevřít kampaň', () => switchTab('campaign'), 'primary'));
@@ -1334,11 +1391,12 @@ function renderCampaign() {
   const c = $('campaign-content');
   c.replaceChildren();
   const camp = GameCore.campaignStatus(state);
-  const head = card(c, 'Kampaň – tři etapy');
+  const head = card(c, 'Kampaň – pět etap');
   add(head, node('p', 'muted',
-    'I. Atlantis a Wraithové → II. Povznesení a Ori → III. Destiny a devátý chevron. ' +
-    'Každá etapa odemyká další.'));
-  row(head, 'Aktuální etapa', camp.destiny.won ? 'vítězství, hra pokračuje' : 'etapa ' + camp.stage + ' ze 3');
+    'I. Atlantis a Wraithové → II. Povznesení a Ori → III. Destiny → ' +
+    'IV. Replikátoři a zbraň Dakary → V. Základny Antiků.'));
+  row(head, 'Aktuální etapa', camp.replicators.active ? 'IV. Replikátoři, vlna ' + camp.replicators.wave
+    : camp.destiny.won ? 'vítězství, hra pokračuje' : 'etapa ' + camp.stage + ' ze 5');
   campaignWarnings(head);
   if (camp.pendingChoice) {
     const choice = card(c, 'Rozhodnutí: ' + camp.pendingChoice.title);
@@ -1540,7 +1598,134 @@ function renderCampaign() {
         fmt(r.air) + ' %, energie ' + fmt(r.energy) + ' %.' : '');
     }, 'primary'));
   }
+  /* IV. Replikátoři a zbraň Dakary */
+  const rp = camp.replicators;
+  const rc = card(c, 'IV. Replikátoři a zbraň Dakary');
+  if (!rp.unlocked) {
+    add(rc, node('p', 'muted', 'Odemkne se po získání Atlantis. Replikátoři se šíří po ' +
+      'planetách, spojenci pomáhají ve společné obraně a zbraň Dakary nákazu vyčistí.'));
+  } else if (!rp.active) {
+    add(rc, node('p', '', rp.wavesCleared
+      ? 'Vlna Replikátorů odražena zbraní Dakary (celkem ' + rp.wavesCleared +
+        '). Další, silnější vlna přijde později.'
+      : 'Replikátoři se zatím neprobudili. Připrav spojence (blok, aliance, dobré vztahy) ' +
+        'a díly Dakary z expedic a základen Antiků.'));
+    row(rc, 'Díly Dakary', rp.parts + ' / ' + rp.partsNeeded);
+    row(rc, 'Spojenecká obrana', rp.allies.length
+      ? rp.allies.map(a => a.name + ' +' + a.contribution).join(', ') : 'žádní spojenci');
+  } else {
+    liveText(rc, '', () => 'Vlna ' + rp.wave + ' · průměrná nákaza ' +
+      GameCore.infectionTotal(state) + ' % · díly Dakary ' +
+      state.campaign.replicators.parts + ' / ' + rp.partsNeeded +
+      ' · aktivace ' + rp.dakaraEnergy + ' energie.');
+    liveProgress(rc, () => GameCore.infectionTotal(state) / 100);
+    if (rp.infection.length) {
+      add(rc, node('p', '', 'Nakažené planety (produkce klesá s nákazou):'));
+      rp.infection.slice(0, 8).forEach(x => {
+        liveText(rc, 'muted', () => x.planet.name + ' (' + x.planet.galaxy + '): nákaza ' +
+          fmt(GameCore.infectionOf(state, x.planetId)) + ' %');
+      });
+    }
+    add(rc, node('p', 'muted', 'Společná obrana – spojenci podle bloku, paktů a vztahů: ' +
+      (rp.allies.length ? rp.allies.map(a => a.name + ' +' + a.contribution).join(', ')
+        : 'žádní. Získej spojence v AI → Rasy/Galaxie.')));
+    if (rp.incoming && rp.target) {
+      const warn = card(c, '⚠ Replikátoři – ' + rp.target.name);
+      liveText(warn, '', () => 'Replikátorská loď (síla ~' +
+        state.campaign.replicators.incoming.power + ') dorazí za ' +
+        fmtTime(state.campaign.replicators.incoming.remainingSec) + ' (v ' +
+        arrivalClock(state.campaign.replicators.incoming.remainingSec) +
+        '). Společná obrana: ' + fmt(GameCore.jointDefense(state, rp.target).total) +
+        ' (tvá ' + fmt(GameCore.jointDefense(state, rp.target).own) + ' + spojenci ' +
+        fmt(GameCore.jointDefense(state, rp.target).allies) + ').');
+      chips(warn, state.fleets.map(f => ({
+        label: f.name + ' (síla ' + fmt(GameCore.fleetPower(state, f)) + ')', value: f.id
+      })), ui.defendFleetId, id => { ui.defendFleetId = id; renderCampaign(); });
+      add(warn, button('Poslat flotilu do společné obrany', () => {
+        const r = GameCore.defendPlanet(state, rp.target.id, ui.defendFleetId, 'home');
+        runAction(r, r.ok ? r.text : '');
+      }, 'primary'));
+      if (rp.target.status === 'home' || rp.target.status === 'owned') {
+        if (rp.incoming.evacuated)
+          add(warn, node('p', 'muted', 'Obyvatelstvo je evakuováno (' +
+            rp.incoming.evacuatedPop + ' tis.), po útoku se vrátí.'));
+        else
+          add(warn, button('Evakuovat obyvatelstvo (20 energie)', () => {
+            const r = GameCore.evacuateReplicatorTarget(state);
+            runAction(r, r.ok ? r.text : '');
+          }));
+      }
+    }
+    add(rc, node('p', 'muted', 'Díly Dakary padají z odražení Replikátorů, bojů o nakažené ' +
+      'planety, expedic a základen Antiků. Aktivace vyčistí nákazu všude a dá odměnu, ' +
+      'další vlna přijde později silnější.'));
+    const dakaraBtn = add(rc, button('Aktivovat zbraň Dakary (' + rp.dakaraEnergy + ' energie)', () => {
+      const r = GameCore.activateDakara(state);
+      runAction(r, r.ok ? r.text : '');
+    }, 'primary'));
+    dakaraBtn.disabled = !rp.dakaraReady;
+  }
+
+  /* V. Základny Antiků */
+  const op = camp.outposts;
+  const oc = card(c, 'V. Základny Antiků');
+  row(oc, 'Stopy', op.clues + ' / 4 · řetěz č. ' + op.chain +
+    ' · obsazeno základen: ' + op.completed);
+  liveProgress(oc, () => state.campaign.outposts.clues / 4);
+  op.steps.forEach((step, i) => {
+    add(oc, node('p', i < op.clues ? '' : 'muted',
+      (i < op.clues ? '✓ ' : '○ ') + (i + 1) + '. ' + step));
+  });
+  add(oc, node('p', 'muted', 'Další krok: ' + op.next));
+  if (op.clueLog.length)
+    add(oc, node('p', 'muted', 'Poslední stopy: ' +
+      op.clueLog.slice(0, 4).map(x => x.source).join(', ') + '.'));
+  if (op.revealed) {
+    const rev = op.revealed;
+    add(oc, node('p', '', '✦ ' + rev.name + ' (' + rev.galaxy + ')'));
+    row(oc, 'Let od domovské', fmtTime(rev.info ? rev.info.travelSec : 0) +
+      ' · ' + (rev.info ? rev.info.band : ''));
+    row(oc, 'Obrana drony', '~' + fmt(rev.droneDefense) + ' · riziko ' +
+      GameCore.RISK_LABEL[rev.risk]);
+    add(oc, node('p', 'muted', 'Odměna: ZPM (nebo fragmenty), díl Dakary, artefakt, ' +
+      'poznání Antiků a trvalý bonus základny. Lodě k dispozici: ' +
+      GameCore.expeditionShipsAvailable(state) + '.'));
+    const shipRow = add(oc, node('div', 'row'));
+    add(shipRow, node('span', '', 'Počet lodí'));
+    add(shipRow, stepper(ui.outpostShips, 1, 1, 20,
+      v => { ui.outpostShips = v; renderCampaign(); }, ' lodí'));
+    add(oc, node('p', 'muted', 'Hrdina na expedici:'));
+    chips(oc, [{ label: 'Bez hrdiny', value: '' }]
+      .concat(state.heroes.map(h => ({ label: h.name + ' (lvl ' + h.level + ')', value: h.id }))),
+      ui.outpostHeroId, id => { ui.outpostHeroId = id; renderCampaign(); });
+    const btn = add(oc, button('Vyslat expedici na základnu (' + ui.outpostShips + ' lodí)', () => {
+      const r = GameCore.launchOutpostExpedition(state, ui.outpostShips,
+        ui.outpostHeroId || null, 'home');
+      runAction(r, r.ok ? r.text : '');
+    }, 'primary'));
+    btn.disabled = GameCore.expeditionShipsAvailable(state) < ui.outpostShips;
+  }
+  op.bases.forEach(base => {
+    const bc = card(c, '✦ ' + base.name);
+    row(bc, 'Galaxie · let od domovské', base.galaxy + ' · ' +
+      fmtTime(base.info ? base.info.travelSec : 0));
+    row(bc, 'Bonus', (base.bonus === 'production' ? 'produkce +3 %' : 'věda +3 %') +
+      ' · obrana planet +30');
+    liveText(bc, '', () => 'Integrita základny: ' +
+      fmt((state.campaign.outposts.bases.find(b => b.id === base.id) || {}).integrity || 0) +
+      ' %' + (camp.replicators.active ? ' (Replikátoři ji pomalu poškozují)' : ''));
+    const btns = add(bc, node('div', 'btn-row'));
+    add(btns, button('Opravit (300 Naq, 20 energie)', () => {
+      const r = GameCore.repairOutpost(state, base.id);
+      runAction(r, r.ok ? r.text : '');
+    }));
+    add(btns, button('Poslat flotilu bránit základnu', () => {
+      const r = GameCore.defendOutpost(state, base.id, ui.defendFleetId, 'home');
+      runAction(r, r.ok ? r.text : '');
+    }));
+  });
 }
+
 
 
 /* ===== v33 Planety A+B: souhrn, rozbalovací mapa, kompaktní seznam =====
