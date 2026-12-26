@@ -1,5 +1,5 @@
 'use strict';
-/* Stellar Command v33 – čisté herní jádro (prohlížeč i Node testy).
+/* Stellar Command v34 – čisté herní jádro (prohlížeč i Node testy).
    AI běží offline v prohlížeči, žádný server ani placené API. */
 (function (root, factory) {
   const api = factory();
@@ -7,7 +7,7 @@
   if (root) root.GameCore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
 
-  const VERSION = 'v33';
+  const VERSION = 'v34';
   const UNIT_KEYS = ['infantry', 'universal', 'ship', 'capital'];
   const BUILDING_KEYS = ['mineNaquadah', 'mineTrinium', 'powerPlant', 'housing', 'barracks', 'shipyard', 'researchLab', 'stargate', 'zpmReactor', 'warehouse', 'shieldGenerator', 'ancientArchive', 'defensePlatform'];
   const LEGACY_RESEARCH_KEYS = ['weapons', 'shields', 'hyperdrive', 'urbanization', 'mining'];
@@ -347,7 +347,8 @@
       market:{ priceTrinium:142, history:[{ naquadah:70, trinium:142 }] },
       anomalies:[],
       ageSec:0, aiTimerSec:0, lastTickAt:now, createdAt:now, messageSeq:1,
-      ...defaultV30(now)
+      ...defaultV30(now),
+      galaxy:defaultGalaxy(), season:defaultSeason(now, 1)
     };
     ensureAnomalies(state);
     registerNewRaces(state);
@@ -561,7 +562,8 @@
       s + ((pl.bonus && pl.bonus.research) ? (pl.bonus.research - 1) : 0), 0);
     const base = 4 + labs * 6;
     const total = base * race(state).research * (1 + heroBonuses(state).research)
-      * (1 + planetBonus) * (1 + techEffects(state).science) * (1 + archiveLevels(state) * 0.12);
+      * (1 + planetBonus) * (1 + techEffects(state).science) * (1 + archiveLevels(state) * 0.12)
+      * seasonLegacyFactor(state, 'science');
     if (!branch) return Math.round(total * 10) / 10;
     return Math.round(total * branchScienceFactor(state, branch) * 10) / 10;
   }
@@ -1187,7 +1189,8 @@
       tri += p.buildings.mineTrinium * 1.2 * gate * planetMining * heroProd * specEnergy;
     });
     const moraleFactor = 0.8 + state.morale / 250; // 70 morálky ≈ 1.08
-    return { naquadah: naq * miningBonus * moraleFactor, trinium: tri * miningBonus * moraleFactor };
+    const seasonFactor = seasonLegacyFactor(state, 'production');
+    return { naquadah: naq * miningBonus * moraleFactor * seasonFactor, trinium: tri * miningBonus * moraleFactor * seasonFactor };
   }
 
   function energyCapacity(state) {
@@ -1234,7 +1237,8 @@
     const techDef = 1 + fx.planetDefense + (planet && planet.status === 'home' ? fx.homeDefense : 0);
     const atlantisBonus = planet && planet.id === 'atlantis' ? atlantisDefenseBonus(state) : 0;
     const platform = planet ? (planet.buildings.defensePlatform || 0) * 120 : 0;
-    return Math.floor((base + fleetDef + reserveDef + garrisonDef) * (0.8 + state.morale / 250) * heroDef * techDef * specFactor(planet, 'defense')) + atlantisBonus + platform;
+    const blocBonus = 1 + Math.min(0.15, playerBlocAllies(state).length * 0.05);
+    return Math.floor((base + fleetDef + reserveDef + garrisonDef) * (0.8 + state.morale / 250) * heroDef * techDef * specFactor(planet, 'defense') * blocBonus * seasonLegacyFactor(state, 'defense')) + atlantisBonus + platform;
   }
   function hegemony(state) {
     const out = {};
@@ -1500,7 +1504,8 @@
     const raceDef = raceById(opts.raceId) || race(state);
     const isPlayer = !opts.raceId || opts.raceId === state.raceId;
     const speed = (RACE_SPEED[raceDef.id] || 1)
-      * (1 + (isPlayer ? techEffects(state).travelSpeed + heroSpeedBonus(state, opts) : 0));
+      * (1 + (isPlayer ? techEffects(state).travelSpeed + heroSpeedBonus(state, opts) : 0))
+      * (isPlayer ? seasonLegacyFactor(state, 'travel') : 1);
     /* Škála jako v původním SGWG: blízko minuty, daleko desítky minut, jiná galaxie hodiny.
        dist ~10 → ~9 min, ~25 → ~19 min, ~50 → ~35 min, ~80 → ~76 min,
        jiná galaxie dist ~150 → ~2,9 h, ~200 → ~4 h (před bonusy rychlosti).
@@ -2185,7 +2190,13 @@
         return { raceId:f.raceId, status:f.status, relation:f.relation, planets:aiPlanets, incomePerMinute:income };
       });
   }
-  function tradeRouteIncome(state) { return tradeRoutes(state).reduce((sum,r) => sum + r.incomePerMinute, 0); }
+  function tradeRouteIncome(state) {
+    const embargo = (state.galaxy && state.galaxy.embargo) || {};
+    const blocBonus = 1 + Math.min(0.20, playerBlocAllies(state).length * 0.05);
+    return Math.round(tradeRoutes(state)
+      .filter(r => !embargo[r.raceId])
+      .reduce((sum,r) => sum + r.incomePerMinute, 0) * blocBonus * seasonLegacyFactor(state, 'trade'));
+  }
 
   /* Cena Trinia v Naquadahu za 100 ks; cena Naquadahu je převrácená. */
   function marketPrices(state) {
@@ -2678,7 +2689,8 @@
       }
     } else if (roll < 0.55) {
       aiBuildStep(state, faction, rng);
-      const gain = Math.round((25 + aiRace.army * 35 + rng() * 30) * difficultyDef(state).aiGrowth);
+      const embargoFactor = state.galaxy && state.galaxy.embargo && state.galaxy.embargo[faction.raceId] ? 0.5 : 1;
+      const gain = Math.round((25 + aiRace.army * 35 + rng() * 30) * difficultyDef(state).aiGrowth * embargoFactor);
       faction.power += gain;
       ownPlanets.forEach(p => { p.defensePower += Math.round(gain * 0.15); });
       events.push(aiRace.name + ' posílili armádu.');
@@ -2722,7 +2734,9 @@
       /* Útok na hráče: jen po ochranné lhůtě, vždy s varováním předem. */
       const colonies = playerPlanets(state).filter(p => p.status === 'owned');
       const canAttack = state.ageSec > 1800 && colonies.length > 0 && !state.pendingAttacks.length;
-      if (canAttack && rng() < aiRace.aggression * difficultyDef(state).aggression && (faction.status === 'war' || (faction.status === 'neutral' && faction.relation < -30))) {
+      const seasonAggro = state.season && state.season.mode === 'season' ? (seasonTheme(state.season.themeId).modifier.aiAggression || 0) : 0;
+      const blocDeterrence = playerBlocAllies(state).length ? 0.7 : 1;
+      if (canAttack && rng() < (aiRace.aggression + seasonAggro) * difficultyDef(state).aggression * blocDeterrence && (faction.status === 'war' || (faction.status === 'neutral' && faction.relation < -30))) {
         if (faction.status === 'neutral') setDiplomacy(state, faction, 'war', -20);
         const planet = colonies[Math.floor(rng() * colonies.length)];
         const power = Math.round(faction.power * (0.55 + rng() * 0.3));
@@ -2891,6 +2905,7 @@
     processCampaign(state, capped, rng, events);
     processNewRaces(state, capped, rng, events);
     processV30(state, capped, typeof rng === 'function' ? rng : Math.random, events);
+    processGalaxy(state, capped, typeof rng === 'function' ? rng : Math.random, events, now);
 
     /* AI tah každou minutu, offline strop 1 hodina. */
     state.aiTimerSec += Math.min(elapsed, AI_OFFLINE_CAP_SEC);
@@ -3060,7 +3075,7 @@
   function normalizeState(config, saved, nowMs) {
     const now = nowMs || Date.now();
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return createInitialState(config, now);
-    if (![VERSION, 'v32.1', 'v32', 'v31.1', 'v31', 'v30', 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'].includes(saved.version)) return migrateOldSave(config, saved, now);
+    if (![VERSION, 'v33', 'v32.1', 'v32', 'v31.1', 'v31', 'v30', 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'].includes(saved.version)) return migrateOldSave(config, saved, now);
     const fromV20 = saved.version === 'v20';
     const state = createInitialState(config, now);
     state.raceId = raceById(saved.raceId) ? saved.raceId : null;
@@ -3324,9 +3339,10 @@
     state.lastTickAt = num(saved.lastTickAt, now) || now;
     state.createdAt = num(saved.createdAt, now) || now;
     ['difficulty','nextDifficulty','settings','stats','tasks','milestonesClaimed',
-     'achievementsClaimed','equipmentInventory','event','buffs','victory','ngPlus','notificationSeen']
+     'achievementsClaimed','equipmentInventory','event','buffs','victory','ngPlus','notificationSeen','galaxy','season']
       .forEach(k => { if (saved[k] !== undefined) state[k] = saved[k]; });
     ensureV30(state, now);
+    ensureGalaxy(state); ensureSeason(state, now);
     return state;
   }
 
@@ -4810,6 +4826,9 @@
     next.nextDifficulty = next.difficulty;
     next.settings = clone(state.settings);
     next.achievementsClaimed = clone(state.achievementsClaimed);
+    ensureSeason(state, nowMs);
+    next.season = defaultSeason(nowMs || Date.now(), state.season.number, state.season.legacy);
+    next.season.history = clone(state.season.history);
     next.resources.naquadah += 500 * next.ngPlus;
     next.resources.trinium += 300 * next.ngPlus;
     next.techFragments += 3 * next.ngPlus;
@@ -4853,6 +4872,671 @@
     checkVictory(state, events);
   }
 
+  /* ---------- v34: Živá galaxie + Sezóny a vítězství ----------
+     AI rasy válčí a spojují se mezi sebou, rada hlasuje, oběti žádají o pomoc.
+     Sezóna dává týdnu cíl a konec; odkaz je trvalý, ale se stropem. */
+  const SEASON_DAYS = 7;
+  const SEASON_THEMES = [
+    { id:'hegemony', name:'Sezóna hegemonie', goal:'hegemony', goalLabel:'Hegemonie planet',
+      rule:'Produkce +15 %, ale AI je útočnější.', modifier:{ production:0.15, aiAggression:0.15 } },
+    { id:'threat', name:'Sezóna hrozby', goal:'victories', goalLabel:'Vyhrané bitvy a obrany',
+      rule:'Obrana planet +15 %, války AI jsou častější.', modifier:{ defense:0.15, warChance:0.15 } },
+    { id:'research', name:'Sezóna poznání', goal:'research', goalLabel:'Nové úrovně výzkumu',
+      rule:'Věda +20 %.', modifier:{ science:0.20 } },
+    { id:'diplomacy', name:'Sezóna diplomacie', goal:'alliances', goalLabel:'Pakty a aliance',
+      rule:'Obchodní trasy +25 %, rada zasedá častěji.', modifier:{ trade:0.25, council:0.5 } },
+    { id:'expansion', name:'Sezóna expanze', goal:'planets', goalLabel:'Tvé planety',
+      rule:'Lety flotil o 15 % rychlejší.', modifier:{ travel:0.15 } }
+  ];
+  const LEGACY_PERKS = {
+    production:{ name:'Odkaz těžařů', desc:'Produkce +3 % za úroveň' },
+    science:{ name:'Odkaz vědců', desc:'Věda +3 % za úroveň' },
+    defense:{ name:'Odkaz obránců', desc:'Obrana planet +3 % za úroveň' },
+    trade:{ name:'Odkaz obchodníků', desc:'Obchodní trasy +4 % za úroveň' },
+    start:{ name:'Odkaz zakladatelů', desc:'Start sezóny +400 Naq a +250 Tri za úroveň' }
+  };
+  const LEGACY_PERK_MAX = 3, LEGACY_TOTAL_MAX = 6;
+  const COUNCIL_KINDS = {
+    sanctions:'Sankce proti agresorovi', embargo:'Obchodní embargo',
+    aid:'Pomoc napadené rase', recognize:'Uznání nové rasy',
+    weaponsBan:'Zákaz těžkých zbraní'
+  };
+  function seasonTheme(id) { return SEASON_THEMES.find(t => t.id === id) || SEASON_THEMES[0]; }
+  function defaultGalaxy() {
+    return { wars:[], blocs:[], playerBlocId:null, council:{ pending:null, cooldownSec:3600, history:[] },
+      requests:[], news:[], seq:1, timerSec:0, embargo:{} };
+  }
+  function seasonBaseline(state) {
+    const stats = (state && state.stats) || {};
+    return { hegemony: state ? hegemonyPercent(state) : 0,
+      victories: num(stats.battlesWon) + num(stats.defenseWins),
+      research: state ? playerResearchTotal(state) : 0,
+      alliances: state ? state.aiFactions.filter(f => ['trade','alliance'].includes(f.status)).length : 0,
+      planets: state ? playerPlanets(state).length : 1,
+      builds:num(stats.builds), trades:num(stats.trades), expeditions:num(stats.expeditions) };
+  }
+  function defaultSeason(nowMs, number, legacy) {
+    const now = nowMs || Date.now();
+    const numSeason = Math.max(1, Math.floor(num(number, 1)));
+    return { number:numSeason, themeId:SEASON_THEMES[(numSeason - 1) % SEASON_THEMES.length].id,
+      mode:'season', startedAtMs:now, endsAtMs:now + SEASON_DAYS * 86400000,
+      baseline:null, claimedSubgoals:{}, summary:null,
+      legacy: legacy && typeof legacy === 'object'
+        ? { points:Math.max(0, Math.floor(num(legacy.points))),
+            perks:Object.assign({}, legacy.perks || {}) }
+        : { points:0, perks:{} },
+      history:[] };
+  }
+  function ensureGalaxy(state) {
+    if (!state.galaxy || typeof state.galaxy !== 'object') state.galaxy = defaultGalaxy();
+    const g = state.galaxy;
+    const validRace = id => !!raceById(id, state);
+    g.wars = Array.isArray(g.wars) ? g.wars.filter(w => w && validRace(w.a) && validRace(w.b) && w.a !== w.b)
+      .slice(0, 6).map(w => ({ id:Math.max(1, Math.floor(num(w.id, 1))), a:w.a, b:w.b,
+        frontPlanetId: state.planets.some(p => p.id === w.frontPlanetId) ? w.frontPlanetId : null,
+        scoreA:clamp(Math.round(num(w.scoreA)), 0, 999), scoreB:clamp(Math.round(num(w.scoreB)), 0, 999),
+        lossesA:clamp(Math.round(num(w.lossesA)), 0, 100000), lossesB:clamp(Math.round(num(w.lossesB)), 0, 100000),
+        ageSec:clamp(Math.round(num(w.ageSec)), 0, 864000) })) : [];
+    g.blocs = Array.isArray(g.blocs) ? g.blocs.filter(b => b && Array.isArray(b.members))
+      .slice(0, 5).map(b => ({ id:String(b.id || ('bloc-' + Math.floor(num(b.seq, 1)))).slice(0, 30),
+        name:String(b.name || 'Mocenský blok').slice(0, 50),
+        members:b.members.filter(id => id === state.raceId || validRace(id)).slice(0, 8) }))
+      .filter(b => b.members.length >= 2) : [];
+    g.playerBlocId = g.blocs.some(b => b.id === g.playerBlocId && b.members.includes(state.raceId))
+      ? g.playerBlocId : null;
+    if (!g.council || typeof g.council !== 'object') g.council = { pending:null, cooldownSec:3600, history:[] };
+    const cp = g.council.pending;
+    g.council.pending = (cp && COUNCIL_KINDS[cp.kind] && validRace(cp.targetRaceId) && num(cp.expiresSec) > 0)
+      ? { id:Math.max(1, Math.floor(num(cp.id, 1))), kind:cp.kind, targetRaceId:cp.targetRaceId,
+          proposerRaceId: validRace(cp.proposerRaceId) ? cp.proposerRaceId : null,
+          expiresSec:clamp(Math.round(num(cp.expiresSec)), 1, 86400),
+          aiYes:clamp(Math.floor(num(cp.aiYes)), 0, 30), aiNo:clamp(Math.floor(num(cp.aiNo)), 0, 30),
+          playerVote: ['yes','no'].includes(cp.playerVote) ? cp.playerVote : null,
+          effect:String(cp.effect || '').slice(0, 220) } : null;
+    g.council.cooldownSec = clamp(Math.round(num(g.council.cooldownSec, 3600)), 0, 86400);
+    g.council.history = Array.isArray(g.council.history)
+      ? g.council.history.filter(h => h && typeof h === 'object').slice(0, 12)
+          .map(h => ({ title:String(h.title || '').slice(0, 80), text:String(h.text || '').slice(0, 260) })) : [];
+    g.requests = Array.isArray(g.requests)
+      ? g.requests.filter(r => r && validRace(r.fromRaceId) && num(r.expiresSec) > 0).slice(0, 3)
+          .map(r => ({ id:Math.max(1, Math.floor(num(r.id, 1))),
+            kind:['aid','refugees','betrayal','threat'].includes(r.kind) ? r.kind : 'aid',
+            fromRaceId:r.fromRaceId, againstRaceId: validRace(r.againstRaceId) ? r.againstRaceId : null,
+            warId: r.warId ? Math.floor(num(r.warId)) : null,
+            expiresSec:clamp(Math.round(num(r.expiresSec)), 1, 86400),
+            title:String(r.title || 'Žádost o pomoc').slice(0, 80),
+            text:String(r.text || '').slice(0, 280) })) : [];
+    g.news = Array.isArray(g.news)
+      ? g.news.filter(n => n && typeof n === 'object').slice(0, 30)
+          .map(n => ({ id:Math.max(1, Math.floor(num(n.id, 1))), time:num(n.time, Date.now()),
+            title:String(n.title || '').slice(0, 90), text:String(n.text || '').slice(0, 300),
+            kind:String(n.kind || 'galaxy').slice(0, 20),
+            raceId: validRace(n.raceId) ? n.raceId : null,
+            planetId: state.planets.some(p => p.id === n.planetId) ? n.planetId : null,
+            needsDecision:n.needsDecision === true })) : [];
+    const oldEmbargo = g.embargo && typeof g.embargo === 'object' ? g.embargo : {};
+    g.embargo = {};
+    Object.keys(oldEmbargo).forEach(id => {
+      if (validRace(id) && num(oldEmbargo[id]) > 0) g.embargo[id] = clamp(Math.round(num(oldEmbargo[id])), 1, 86400);
+    });
+    g.seq = Math.max(1, Math.floor(num(g.seq, 1)),
+      g.news.reduce((s, n) => Math.max(s, n.id + 1), 1),
+      g.wars.reduce((s, w) => Math.max(s, w.id + 1), 1));
+    g.timerSec = clamp(Math.round(num(g.timerSec)), 0, 3600);
+    return g;
+  }
+  function ensureSeason(state, nowMs) {
+    const now = nowMs || state.lastTickAt || Date.now();
+    if (!state.season || typeof state.season !== 'object') state.season = defaultSeason(now, 1);
+    const s = state.season;
+    s.number = clamp(Math.floor(num(s.number, 1)), 1, 999);
+    if (!SEASON_THEMES.some(t => t.id === s.themeId))
+      s.themeId = SEASON_THEMES[(s.number - 1) % SEASON_THEMES.length].id;
+    s.mode = ['season','ended','free'].includes(s.mode) ? s.mode : 'season';
+    s.startedAtMs = num(s.startedAtMs, now) || now;
+    s.endsAtMs = num(s.endsAtMs, s.startedAtMs + SEASON_DAYS * 86400000) || (now + SEASON_DAYS * 86400000);
+    if (!s.baseline || typeof s.baseline !== 'object') s.baseline = seasonBaseline(state);
+    const base = seasonBaseline(state);
+    Object.keys(base).forEach(k => { s.baseline[k] = clamp(num(s.baseline[k], base[k]), 0, 1000000); });
+    if (!s.claimedSubgoals || typeof s.claimedSubgoals !== 'object') s.claimedSubgoals = {};
+    Object.keys(s.claimedSubgoals).forEach(k => { if (s.claimedSubgoals[k] !== true) delete s.claimedSubgoals[k]; });
+    if (!s.legacy || typeof s.legacy !== 'object') s.legacy = { points:0, perks:{} };
+    s.legacy.points = clamp(Math.floor(num(s.legacy.points)), 0, 999);
+    if (!s.legacy.perks || typeof s.legacy.perks !== 'object') s.legacy.perks = {};
+    let total = 0;
+    Object.keys(LEGACY_PERKS).forEach(k => {
+      s.legacy.perks[k] = clamp(Math.floor(num(s.legacy.perks[k])), 0, LEGACY_PERK_MAX);
+      total += s.legacy.perks[k];
+    });
+    if (total > LEGACY_TOTAL_MAX) { /* strop proti power creepu: ořízni od konce */
+      Object.keys(LEGACY_PERKS).reverse().forEach(k => {
+        while (total > LEGACY_TOTAL_MAX && s.legacy.perks[k] > 0) { s.legacy.perks[k]--; total--; }
+      });
+    }
+    s.history = Array.isArray(s.history)
+      ? s.history.filter(h => h && typeof h === 'object').slice(0, 12)
+          .map(h => ({ number:clamp(Math.floor(num(h.number, 1)), 1, 999),
+            theme:String(h.theme || '').slice(0, 60), result:String(h.result || '').slice(0, 200) })) : [];
+    if (s.summary && typeof s.summary !== 'object') s.summary = null;
+    return s;
+  }
+  function legacyTotal(state) {
+    const perks = (state.season && state.season.legacy && state.season.legacy.perks) || {};
+    return Object.keys(LEGACY_PERKS).reduce((sum, k) => sum + clamp(Math.floor(num(perks[k])), 0, LEGACY_PERK_MAX), 0);
+  }
+  function seasonLegacyFactor(state, kind) {
+    const season = state && state.season;
+    let factor = 1;
+    if (season && season.mode === 'season') {
+      const mod = seasonTheme(season.themeId).modifier || {};
+      if (mod[kind]) factor *= 1 + mod[kind];
+    }
+    const perks = (season && season.legacy && season.legacy.perks) || {};
+    const per = { production:0.03, science:0.03, defense:0.03, trade:0.04 }[kind] || 0;
+    factor *= 1 + per * clamp(Math.floor(num(perks[kind])), 0, LEGACY_PERK_MAX);
+    return factor;
+  }
+  function seasonGoalTarget(state) {
+    const s = ensureSeason(state);
+    const base = s.baseline;
+    switch (seasonTheme(s.themeId).goal) {
+      case 'hegemony': return Math.min(60, Math.max(35, base.hegemony + 10));
+      case 'victories': return base.victories + 5;
+      case 'research': return base.research + 8;
+      case 'alliances': return Math.min(8, Math.max(3, base.alliances + 2));
+      case 'planets': return Math.min(state.planets.length, base.planets + 3);
+      default: return base.hegemony + 10;
+    }
+  }
+  function seasonGoalValue(state) {
+    const goal = seasonTheme(ensureSeason(state).themeId).goal;
+    const now = seasonBaseline(state);
+    return goal === 'hegemony' ? now.hegemony : goal === 'victories' ? now.victories
+      : goal === 'research' ? now.research : goal === 'alliances' ? now.alliances : now.planets;
+  }
+  function seasonSubgoals(state) {
+    const s = ensureSeason(state);
+    const now = seasonBaseline(state);
+    const defs = [
+      { id:'builds', name:'Postav nebo vylepši 6 budov', value:now.builds - s.baseline.builds, target:6, reward:{ naquadah:500, trinium:250 } },
+      { id:'trades', name:'Uzavři 4 obchody', value:now.trades - s.baseline.trades, target:4, reward:{ naquadah:400 } },
+      { id:'expeditions', name:'Dokonči 3 expedice', value:now.expeditions - s.baseline.expeditions, target:3, reward:{ fragments:3 } },
+      { id:'research', name:'Dokonči 4 výzkumy', value:now.research - s.baseline.research, target:4, reward:{ trinium:350, fragments:2 } }
+    ];
+    return defs.map(d => ({ ...d, value:Math.max(0, Math.floor(d.value)),
+      done:d.value >= d.target, claimed:s.claimedSubgoals[d.id] === true }));
+  }
+  function seasonStatus(state, nowMs) {
+    const s = ensureSeason(state, nowMs);
+    const now = nowMs || Date.now();
+    const theme = seasonTheme(s.themeId);
+    const target = seasonGoalTarget(state);
+    const value = seasonGoalValue(state);
+    const baseValue = theme.goal === 'hegemony' ? s.baseline.hegemony
+      : theme.goal === 'victories' ? s.baseline.victories
+      : theme.goal === 'research' ? s.baseline.research
+      : theme.goal === 'alliances' ? s.baseline.alliances : s.baseline.planets;
+    const progress = target > baseValue
+      ? clamp((value - baseValue) / (target - baseValue), 0, 1)
+      : (value >= target ? 1 : clamp(value / Math.max(1, target), 0, 1));
+    const day = clamp(Math.floor((now - s.startedAtMs) / 86400000) + 1, 1, SEASON_DAYS);
+    const subgoals = seasonSubgoals(state);
+    return { number:s.number, theme, mode:s.mode, day, days:SEASON_DAYS,
+      endsAtMs:s.endsAtMs, remainingMs:Math.max(0, s.endsAtMs - now),
+      goalLabel:theme.goalLabel, value, target, progress, goalDone:value >= target,
+      subgoals, nextSubgoal:subgoals.find(x => !x.claimed) || null,
+      legacy:s.legacy, legacyTotal:legacyTotal(state), summary:s.summary, history:s.history };
+  }
+  function claimSeasonSubgoal(state, id) {
+    const sub = seasonSubgoals(state).find(x => x.id === id);
+    if (!sub) return { ok:false, reason:'Dílčí cíl nebyl nalezen.' };
+    if (sub.claimed) return { ok:false, reason:'Odměna už byla vyzvednuta.' };
+    if (!sub.done) return { ok:false, reason:'Dílčí cíl ještě není hotový (' + sub.value + '/' + sub.target + ').' };
+    state.season.claimedSubgoals[id] = true;
+    const granted = grantReward(state, sub.reward);
+    return { ok:true, reward:granted, text:'Sezónní cíl splněn: ' + sub.name + '. Odměna ' + rewardText(granted) + '.' };
+  }
+  function finishSeason(state, nowMs, events) {
+    const s = ensureSeason(state, nowMs);
+    if (s.mode !== 'season') return null;
+    const status = seasonStatus(state, nowMs);
+    const ranking = raceRanking(state, 'score');
+    const subDone = status.subgoals.filter(x => x.done).length;
+    const points = subDone + (status.goalDone ? 3 : status.progress >= 0.5 ? 1 : 0);
+    s.legacy.points += points;
+    s.mode = 'ended';
+    s.summary = { number:s.number, theme:status.theme.name, goalDone:status.goalDone,
+      progress:Math.round(status.progress * 100), value:status.value, target:status.target,
+      rank:ranking.playerRank, races:ranking.total, subgoalsDone:subDone,
+      points, perkChosen:false,
+      offeredPerks:Object.keys(LEGACY_PERKS).filter(k => (s.legacy.perks[k] || 0) < LEGACY_PERK_MAX)
+        .slice(0, 3) };
+    if (!s.summary.offeredPerks.length) s.summary.offeredPerks = Object.keys(LEGACY_PERKS).slice(0, 3);
+    s.history.unshift({ number:s.number, theme:status.theme.name,
+      result:(status.goalDone ? 'cíl splněn' : 'cíl ' + s.summary.progress + ' %') +
+        ', pořadí ' + ranking.playerRank + '/' + ranking.total + ', +' + points + ' bodů odkazu' });
+    s.history = s.history.slice(0, 12);
+    const text = 'Sezóna ' + s.number + ' (' + status.theme.name + ') skončila: ' +
+      (status.goalDone ? 'hlavní cíl splněn' : 'hlavní cíl na ' + s.summary.progress + ' %') +
+      ', pořadí ' + ranking.playerRank + ' z ' + ranking.total +
+      '. Získáváš ' + points + ' bodů odkazu – vyber si trvalý bonus na Domů.';
+    pushMessage(state, null, 'Konec sezóny', text, 'event');
+    pushGalaxyNews(state, 'Konec sezóny ' + s.number, text, 'season', null, null, true);
+    if (events) events.push(text);
+    return s.summary;
+  }
+  function chooseLegacyPerk(state, perkId) {
+    const s = ensureSeason(state);
+    if (!LEGACY_PERKS[perkId]) return { ok:false, reason:'Neznámý bonus odkazu.' };
+    if (s.mode !== 'ended' || !s.summary || s.summary.perkChosen)
+      return { ok:false, reason:'Bonus odkazu se vybírá po konci sezóny.' };
+    if ((s.legacy.perks[perkId] || 0) >= LEGACY_PERK_MAX)
+      return { ok:false, reason:'Tento bonus už je na maximu.' };
+    if (legacyTotal(state) >= LEGACY_TOTAL_MAX)
+      return { ok:false, reason:'Odkaz je na stropu ' + LEGACY_TOTAL_MAX + ' úrovní, další bonus už se nevejde.' };
+    s.legacy.perks[perkId] = (s.legacy.perks[perkId] || 0) + 1;
+    s.summary.perkChosen = true;
+    return { ok:true, text:'Odkaz posílen: ' + LEGACY_PERKS[perkId].name +
+      ' úroveň ' + s.legacy.perks[perkId] + ' (' + LEGACY_PERKS[perkId].desc + ').' };
+  }
+  function continueFreePlay(state) {
+    const s = ensureSeason(state);
+    s.mode = 'free'; s.summary = null;
+    return { ok:true, text:'Pokračuješ volně bez sezóny. Novou sezónu můžeš začít kdykoli na Domů.' };
+  }
+  function startNextSeason(state, config, nowMs) {
+    const s = ensureSeason(state, nowMs);
+    const now = nowMs || Date.now();
+    const next = createInitialState(config, now);
+    next.difficulty = state.nextDifficulty || state.difficulty;
+    next.nextDifficulty = next.difficulty;
+    next.settings = clone(state.settings);
+    next.achievementsClaimed = clone(state.achievementsClaimed);
+    next.ngPlus = state.ngPlus || 0;
+    next.season = defaultSeason(now, s.number + 1, s.legacy);
+    next.season.history = clone(s.history);
+    const startLvl = clamp(Math.floor(num(s.legacy.perks.start)), 0, LEGACY_PERK_MAX);
+    next.resources.naquadah += 400 * startLvl;
+    next.resources.trinium += 250 * startLvl;
+    ensureV30(next, now); ensureGalaxy(next); ensureSeason(next, now);
+    return { ok:true, state:next,
+      text:'Sezóna ' + next.season.number + ': ' + seasonTheme(next.season.themeId).name +
+        '. Odkaz, úspěchy a nastavení zůstávají. Zvol si rasu.' };
+  }
+  function pushGalaxyNews(state, title, text, kind, raceId, planetId, needsDecision) {
+    const g = ensureGalaxy(state);
+    const item = { id:g.seq++, time:Date.now(), title:String(title).slice(0, 90),
+      text:String(text).slice(0, 300), kind:kind || 'galaxy',
+      raceId:raceId || null, planetId:planetId || null, needsDecision:needsDecision === true };
+    g.news.unshift(item); g.news = g.news.slice(0, 30);
+    return item;
+  }
+  function blocOf(state, raceId) {
+    return ensureGalaxy(state).blocs.find(b => b.members.includes(raceId)) || null;
+  }
+  function playerBlocAllies(state) {
+    const bloc = blocOf(state, state.raceId);
+    return bloc ? bloc.members.filter(id => id !== state.raceId) : [];
+  }
+  function joinBloc(state, blocId) {
+    const g = ensureGalaxy(state);
+    const bloc = g.blocs.find(b => b.id === blocId);
+    if (!bloc) return { ok:false, reason:'Blok nebyl nalezen.' };
+    if (bloc.members.includes(state.raceId)) return { ok:false, reason:'V tomto bloku už jsi.' };
+    const hostile = bloc.members.find(id => { const f = factionOf(state, id); return f && f.status === 'war'; });
+    if (hostile) return { ok:false, reason:'S členem bloku ' + (raceById(hostile, state) || {}).name + ' jsi ve válce.' };
+    const old = blocOf(state, state.raceId);
+    if (old) old.members = old.members.filter(id => id !== state.raceId);
+    /* blocOf znovu normalizuje galaxii, proto blok najdi znovu na aktuálním objektu. */
+    const current = g.blocs.find(b => b.id === blocId);
+    current.members.push(state.raceId);
+    g.playerBlocId = current.id;
+    current.members.forEach(id => { const f = factionOf(state, id);
+      if (f) f.relation = clamp(f.relation + 8, -100, 100); });
+    const text = 'Přidal ses k bloku ' + bloc.name + '. Členové ti pomáhají v obraně a obchodu, společní nepřátelé tě berou vážněji.';
+    pushGalaxyNews(state, 'Vstup do bloku', text, 'bloc', null, null, false);
+    return { ok:true, text };
+  }
+  function leaveBloc(state) {
+    const g = ensureGalaxy(state);
+    const bloc = blocOf(state, state.raceId);
+    if (!bloc) return { ok:false, reason:'V žádném bloku nejsi.' };
+    bloc.members = bloc.members.filter(id => id !== state.raceId);
+    g.playerBlocId = null;
+    bloc.members.forEach(id => { const f = factionOf(state, id);
+      if (f) f.relation = clamp(f.relation - 6, -100, 100); });
+    return { ok:true, text:'Opustil jsi blok ' + bloc.name + '. Vztahy s bývalými spojenci klesly.' };
+  }
+  function galaxyStatus(state) {
+    const g = ensureGalaxy(state);
+    const decisions = [];
+    if (g.council.pending) decisions.push({ kind:'council',
+      title:'Rada hlasuje: ' + COUNCIL_KINDS[g.council.pending.kind],
+      text:g.council.pending.effect, expiresSec:g.council.pending.expiresSec });
+    g.requests.forEach(r => decisions.push({ kind:'request', id:r.id, title:r.title,
+      text:r.text, expiresSec:r.expiresSec, raceId:r.fromRaceId }));
+    return { wars:g.wars, blocs:g.blocs, playerBlocId:g.playerBlocId,
+      council:g.council, requests:g.requests, news:g.news, decisions,
+      topNews:g.news.slice().sort((a, b) =>
+        (b.needsDecision ? 1 : 0) - (a.needsDecision ? 1 : 0) || b.id - a.id).slice(0, 3) };
+  }
+  function voteCouncil(state, choice) {
+    const g = ensureGalaxy(state);
+    const pending = g.council.pending;
+    if (!pending) return { ok:false, reason:'Rada právě o ničem nehlasuje.' };
+    if (!['yes','no'].includes(choice)) return { ok:false, reason:'Hlasuj ano, nebo ne.' };
+    pending.playerVote = choice;
+    return resolveCouncil(state, []);
+  }
+  function resolveCouncil(state, events) {
+    const g = ensureGalaxy(state);
+    const pending = g.council.pending;
+    if (!pending) return { ok:false, reason:'Rada právě o ničem nehlasuje.' };
+    const yes = pending.aiYes + (pending.playerVote === 'yes' ? 2 : 0);
+    const no = pending.aiNo + (pending.playerVote === 'no' ? 2 : 0);
+    const passed = yes > no;
+    const target = factionOf(state, pending.targetRaceId);
+    const targetName = (raceById(pending.targetRaceId, state) || {}).name || 'rasa';
+    let effect = 'Návrh neprošel (' + yes + ' : ' + no + '), nic se nemění.';
+    if (passed && target) {
+      if (pending.kind === 'sanctions') {
+        target.power = Math.max(50, Math.round(target.power * 0.88));
+        effect = 'Sankce prošly (' + yes + ' : ' + no + '): síla rasy ' + targetName + ' klesla o 12 %.';
+      } else if (pending.kind === 'embargo') {
+        g.embargo[pending.targetRaceId] = 7200;
+        effect = 'Embargo prošlo (' + yes + ' : ' + no + '): ' + targetName + ' 2 hodiny neobchoduje a roste pomaleji.';
+      } else if (pending.kind === 'aid') {
+        target.power += 180;
+        const war = g.wars.find(w => w.a === pending.targetRaceId || w.b === pending.targetRaceId);
+        if (war) { if (war.a === pending.targetRaceId) war.scoreA += 2; else war.scoreB += 2; }
+        effect = 'Pomoc prošla (' + yes + ' : ' + no + '): ' + targetName + ' dostala posily a její fronta sílí.';
+      } else if (pending.kind === 'recognize') {
+        target.relation = clamp(target.relation + 15, -100, 100);
+        if (target.status === 'war') setDiplomacy(state, target, 'neutral', 10);
+        effect = 'Rada uznala rasu ' + targetName + ' (' + yes + ' : ' + no + '), vztahy se zlepšily.';
+      } else if (pending.kind === 'weaponsBan') {
+        state.aiFactions.forEach(f => { f.power = Math.max(50, Math.round(f.power * 0.95)); });
+        effect = 'Zákaz těžkých zbraní prošel (' + yes + ' : ' + no + '): všechny AI flotily oslabily o 5 %.';
+      }
+      if (pending.playerVote === 'yes' && ['sanctions','embargo'].includes(pending.kind))
+        target.relation = clamp(target.relation - 10, -100, 100);
+      if (pending.playerVote === 'yes' && ['aid','recognize'].includes(pending.kind))
+        target.relation = clamp(target.relation + 10, -100, 100);
+    }
+    g.council.history.unshift({ title:COUNCIL_KINDS[pending.kind] + ' – ' + targetName, text:effect });
+    g.council.history = g.council.history.slice(0, 12);
+    g.council.pending = null;
+    g.council.cooldownSec = 5400;
+    pushGalaxyNews(state, 'Rada rozhodla', effect, 'council', pending.targetRaceId, null, false);
+    pushMessage(state, pending.targetRaceId, 'Galaktická rada', effect, 'diplomacy');
+    if (events) events.push(effect);
+    return { ok:true, passed, text:effect };
+  }
+  function answerRequest(state, requestId, optionId) {
+    const g = ensureGalaxy(state);
+    const req = g.requests.find(r => r.id === Number(requestId));
+    if (!req) return { ok:false, reason:'Žádost už neplatí.' };
+    const faction = factionOf(state, req.fromRaceId);
+    const name = (raceById(req.fromRaceId, state) || {}).name || 'rasa';
+    const war = g.wars.find(w => w.id === req.warId);
+    let text = '';
+    if (optionId === 'resources') {
+      if (state.resources.naquadah < 400 || state.resources.trinium < 200)
+        return { ok:false, reason:'Potřebuješ 400 Naq a 200 Tri.' };
+      state.resources.naquadah -= 400; state.resources.trinium -= 200;
+      if (faction) { faction.power += 150; faction.relation = clamp(faction.relation + 18, -100, 100); }
+      if (war) { if (war.a === req.fromRaceId) war.scoreA += 3; else war.scoreB += 3; }
+      state.morale = clamp(state.morale + 3, 10, 100);
+      text = 'Poslal jsi suroviny rase ' + name + '. Jejich fronta sílí a vztahy rostou.';
+    } else if (optionId === 'fleet') {
+      const power = playerPower(state);
+      if (power < 400) return { ok:false, reason:'Tvá flotila je zatím slabá (síla aspoň 400).' };
+      if (faction) { faction.power += 260; faction.relation = clamp(faction.relation + 25, -100, 100);
+        if (faction.status !== 'alliance') setDiplomacy(state, faction, 'alliance', 15); }
+      if (war) { if (war.a === req.fromRaceId) war.scoreA += 5; else war.scoreB += 5; }
+      state.morale = clamp(state.morale + 5, 10, 100);
+      text = 'Tvá flotila pomohla rase ' + name + '. Stali jste se spojenci a válka se obrací.';
+    } else if (optionId === 'refuse') {
+      if (faction) faction.relation = clamp(faction.relation - 14, -100, 100);
+      state.morale = clamp(state.morale - 3, 10, 100);
+      text = 'Odmítl jsi pomoc rase ' + name + '. Vztahy klesly.';
+    } else return { ok:false, reason:'Neznámá volba.' };
+    g.requests = g.requests.filter(r => r.id !== req.id);
+    pushGalaxyNews(state, 'Rozhodnutí: ' + req.title, text, 'request', req.fromRaceId, null, false);
+    recordAction(state, 'event', 1);
+    return { ok:true, text };
+  }
+  function startAiWar(state, rng, events) {
+    const g = ensureGalaxy(state);
+    if (g.wars.length >= 3) return false;
+    const candidates = state.aiFactions.filter(f => {
+      const def = raceById(f.raceId, state);
+      return def && state.planets.some(p => p.status === 'ai' && p.ownerRaceId === f.raceId);
+    });
+    if (candidates.length < 2) return false;
+    const seasonMod = state.season && state.season.mode === 'season'
+      ? (seasonTheme(state.season.themeId).modifier.warChance || 0) : 0;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const a = candidates[Math.floor(rng() * candidates.length)];
+      const b = candidates[Math.floor(rng() * candidates.length)];
+      if (!a || !b || a.raceId === b.raceId) continue;
+      if (g.wars.some(w => [w.a, w.b].includes(a.raceId) && [w.a, w.b].includes(b.raceId))) continue;
+      const blocA = blocOf(state, a.raceId), blocB = blocOf(state, b.raceId);
+      if (blocA && blocB && blocA.id === blocB.id) continue;
+      const defA = raceById(a.raceId, state);
+      if (rng() > defA.aggression + seasonMod) continue;
+      const front = state.planets.find(p => p.status === 'ai' && p.ownerRaceId === b.raceId) || null;
+      const war = { id:g.seq++, a:a.raceId, b:b.raceId, frontPlanetId:front ? front.id : null,
+        scoreA:0, scoreB:0, lossesA:0, lossesB:0, ageSec:0 };
+      g.wars.push(war);
+      const text = defA.name + ' vyhlásili válku rase ' + (raceById(b.raceId, state) || {}).name +
+        (front ? ', fronta u planety ' + front.name : '') + '.';
+      pushGalaxyNews(state, 'Válka ras', text, 'war', a.raceId, war.frontPlanetId, false);
+      pushMessage(state, a.raceId, 'Válka ras', text, 'warning');
+      if (events) events.push(text);
+      /* Oběť může požádat hráče o pomoc. */
+      if (!g.requests.length && rng() < 0.75) {
+        g.requests.push({ id:g.seq++, kind:'aid', fromRaceId:b.raceId, againstRaceId:a.raceId,
+          warId:war.id, expiresSec:3600,
+          title:'Žádost o pomoc: ' + (raceById(b.raceId, state) || {}).name,
+          text:(raceById(b.raceId, state) || {}).name + ' čelí útoku rasy ' + defA.name +
+            ' a žádají o suroviny, nebo flotilu. Rozhodni do hodiny.' });
+        pushGalaxyNews(state, 'Žádost o pomoc', g.requests[g.requests.length - 1].text,
+          'request', b.raceId, war.frontPlanetId, true);
+      }
+      return true;
+    }
+    return false;
+  }
+  function progressAiWars(state, rng, events) {
+    const g = ensureGalaxy(state);
+    g.wars = g.wars.filter(war => {
+      war.ageSec += 300;
+      const fa = factionOf(state, war.a), fb = factionOf(state, war.b);
+      if (!fa || !fb) return false;
+      const nameA = (raceById(war.a, state) || {}).name || war.a;
+      const nameB = (raceById(war.b, state) || {}).name || war.b;
+      const strengthA = fa.power * (0.8 + rng() * 0.4);
+      const strengthB = fb.power * (0.8 + rng() * 0.4);
+      const lossA = Math.round(15 + rng() * 35), lossB = Math.round(15 + rng() * 35);
+      fa.power = Math.max(50, fa.power - lossA); fb.power = Math.max(50, fb.power - lossB);
+      war.lossesA += lossA; war.lossesB += lossB;
+      if (strengthA > strengthB) war.scoreA++; else war.scoreB++;
+      const front = state.planets.find(p => p.id === war.frontPlanetId);
+      const leader = war.scoreA > war.scoreB ? war.a : war.scoreB > war.scoreA ? war.b : null;
+      if (leader && Math.abs(war.scoreA - war.scoreB) >= 3 && front && front.status === 'ai'
+          && front.ownerRaceId !== leader) {
+        const loserPlanets = state.planets.filter(p => p.status === 'ai' && p.ownerRaceId === front.ownerRaceId);
+        if (loserPlanets.length > 1) {
+          const former = front.ownerRaceId;
+          front.ownerRaceId = leader;
+          front.defensePower = Math.max(80, Math.round(front.defensePower * 0.7));
+          const text = (raceById(leader, state) || {}).name + ' dobyli planetu ' + front.name +
+            ' od rasy ' + (raceById(former, state) || {}).name + ' (skóre války ' +
+            war.scoreA + ' : ' + war.scoreB + ').';
+          pushGalaxyNews(state, 'Fronta se posunula', text, 'war', leader, front.id, false);
+          if (events) events.push(text);
+          const nextFront = state.planets.find(p => p.status === 'ai' &&
+            (p.ownerRaceId === war.a || p.ownerRaceId === war.b) && p.id !== front.id);
+          war.frontPlanetId = nextFront ? nextFront.id : front.id;
+          war.scoreA = Math.floor(war.scoreA / 2); war.scoreB = Math.floor(war.scoreB / 2);
+        }
+      }
+      const exhausted = fa.power <= 90 || fb.power <= 90;
+      if (war.ageSec >= 7200 || exhausted || Math.abs(war.scoreA - war.scoreB) >= 6) {
+        const winner = war.scoreA === war.scoreB ? null : war.scoreA > war.scoreB ? nameA : nameB;
+        const text = 'Válka ' + nameA + ' × ' + nameB + ' skončila příměřím' +
+          (winner ? ', navrch měla rasa ' + winner : '') + ' (skóre ' + war.scoreA + ' : ' + war.scoreB +
+          ', ztráty ' + war.lossesA + ' / ' + war.lossesB + ').';
+        pushGalaxyNews(state, 'Příměří', text, 'war', war.a, war.frontPlanetId, false);
+        pushMessage(state, war.a, 'Příměří', text, 'diplomacy');
+        if (events) events.push(text);
+        return false;
+      }
+      return true;
+    });
+  }
+  function formBloc(state, rng, events) {
+    const g = ensureGalaxy(state);
+    if (g.blocs.length >= 3) return false;
+    const peaceful = state.aiFactions.filter(f => {
+      const def = raceById(f.raceId, state);
+      return def && def.aggression < 0.6 && !blocOf(state, f.raceId);
+    });
+    if (peaceful.length < 2) return false;
+    const first = peaceful[Math.floor(rng() * peaceful.length)];
+    const second = peaceful.find(f => f.raceId !== first.raceId);
+    if (!second) return false;
+    const names = ['Blok Svobodných světů', 'Galaktická dohoda', 'Obranný pakt hvězd', 'Rada míru'];
+    const bloc = { id:'bloc-' + (g.seq++), name:names[g.blocs.length % names.length],
+      members:[first.raceId, second.raceId] };
+    g.blocs.push(bloc);
+    const text = (raceById(first.raceId, state) || {}).name + ' a ' +
+      (raceById(second.raceId, state) || {}).name + ' založili ' + bloc.name +
+      '. Můžeš se přidat v AI → Rasy.';
+    pushGalaxyNews(state, 'Nový mocenský blok', text, 'bloc', first.raceId, null, false);
+    if (events) events.push(text);
+    return true;
+  }
+  function spawnCouncil(state, rng, events) {
+    const g = ensureGalaxy(state);
+    if (g.council.pending || !state.aiFactions.length) return false;
+    const war = g.wars[0];
+    const newRace = (state.newRaces || [])[0];
+    let kind, targetId;
+    if (newRace && rng() < 0.4) { kind = 'recognize'; targetId = newRace.id; }
+    else if (war) {
+      kind = ['sanctions','embargo','aid'][Math.floor(rng() * 3)];
+      targetId = kind === 'aid' ? war.b : war.a;
+    } else {
+      kind = rng() < 0.5 ? 'weaponsBan' : 'embargo';
+      const strongest = state.aiFactions.slice().sort((a, b) => b.power - a.power)[0];
+      targetId = strongest.raceId;
+    }
+    const target = factionOf(state, targetId);
+    if (!target) return false;
+    let aiYes = 0, aiNo = 0;
+    state.aiFactions.forEach(f => {
+      if (f.raceId === targetId) { aiNo++; return; }
+      const def = raceById(f.raceId, state);
+      const sympathy = kind === 'aid' || kind === 'recognize'
+        ? (def && def.diplomacy > 0.9 ? 0.7 : 0.4)
+        : (def && def.aggression < 0.5 ? 0.65 : 0.35);
+      if (rng() < sympathy) aiYes++; else aiNo++;
+    });
+    const targetName = (raceById(targetId, state) || {}).name || targetId;
+    const effects = {
+      sanctions:'Pokud projde, síla rasy ' + targetName + ' klesne o 12 %.',
+      embargo:'Pokud projde, ' + targetName + ' 2 hodiny neobchoduje a roste pomaleji.',
+      aid:'Pokud projde, ' + targetName + ' dostane posily a její fronta sílí.',
+      recognize:'Pokud projde, vztahy s rasou ' + targetName + ' se zlepší a válka s ní skončí.',
+      weaponsBan:'Pokud projde, všechny AI flotily oslabí o 5 % (cíleno na nejsilnější: ' + targetName + ').'
+    };
+    g.council.pending = { id:g.seq++, kind, targetRaceId:targetId,
+      proposerRaceId:null, expiresSec:3600, aiYes, aiNo, playerVote:null, effect:effects[kind] };
+    const text = 'Galaktická rada hlasuje: ' + COUNCIL_KINDS[kind] + ' (' + targetName + '). ' +
+      effects[kind] + ' Předběžně ' + aiYes + ' pro, ' + aiNo + ' proti; tvůj hlas má váhu 2.';
+    pushGalaxyNews(state, 'Hlasování rady', text, 'council', targetId, null, true);
+    pushMessage(state, targetId, 'Galaktická rada', text, 'diplomacy');
+    if (events) events.push(text);
+    return true;
+  }
+  function spawnCrisisRequest(state, rng, events) {
+    const g = ensureGalaxy(state);
+    if (g.requests.length >= 2 || !state.aiFactions.length) return false;
+    const friendly = state.aiFactions.filter(f => f.status !== 'war');
+    if (!friendly.length) return false;
+    const faction = friendly[Math.floor(rng() * friendly.length)];
+    const name = (raceById(faction.raceId, state) || {}).name || faction.raceId;
+    const kinds = [
+      { kind:'refugees', title:'Uprchlíci: ' + name,
+        text:'Uprchlíci z rasy ' + name + ' žádají o zásoby a útočiště. Pomoc zvedne morálku i vztahy.' },
+      { kind:'threat', title:'Společná hrozba: ' + name,
+        text:name + ' hlásí společnou hrozbu na hranici a žádají o společnou flotilu, nebo zásoby.' },
+      { kind:'betrayal', title:'Zrada spojence: ' + name,
+        text:'Spojenci rasy ' + name + ' je zradili. Žádají o pomoc, než padne jejich obrana.' }
+    ];
+    const pick = kinds[Math.floor(rng() * kinds.length)];
+    g.requests.push({ id:g.seq++, kind:pick.kind, fromRaceId:faction.raceId,
+      againstRaceId:null, warId:null, expiresSec:3600, title:pick.title, text:pick.text });
+    pushGalaxyNews(state, pick.title, pick.text, 'request', faction.raceId, null, true);
+    if (events) events.push(pick.text);
+    return true;
+  }
+  function processGalaxy(state, elapsedSec, rng, events, nowMs) {
+    if (!state.raceId || state.needsRaceChoice) return;
+    const g = ensureGalaxy(state);
+    ensureSeason(state, nowMs);
+    /* Embargo a expirace rozhodnutí běží podle herního času, offline strop je v ticku. */
+    Object.keys(g.embargo).forEach(id => {
+      g.embargo[id] = Math.max(0, num(g.embargo[id]) - elapsedSec);
+      if (!g.embargo[id]) delete g.embargo[id];
+    });
+    if (g.council.pending) {
+      g.council.pending.expiresSec -= elapsedSec;
+      if (g.council.pending.expiresSec <= 0) resolveCouncil(state, events);
+    } else g.council.cooldownSec = Math.max(0, g.council.cooldownSec - elapsedSec);
+    g.requests = g.requests.filter(req => {
+      req.expiresSec -= elapsedSec;
+      if (req.expiresSec > 0) return true;
+      const faction = factionOf(state, req.fromRaceId);
+      if (faction) faction.relation = clamp(faction.relation - 6, -100, 100);
+      const text = 'Žádost rasy ' + ((raceById(req.fromRaceId, state) || {}).name || '') +
+        ' vypršela bez odpovědi. Vztahy klesly.';
+      pushGalaxyNews(state, 'Žádost vypršela', text, 'request', req.fromRaceId, null, false);
+      if (events) events.push(text);
+      return false;
+    });
+    /* Dění galaxie po 5 minutách herního času, nejvýš 12 kroků najednou,
+       ať offline návrat nezpůsobí nekontrolovaný snowball. */
+    g.timerSec += elapsedSec;
+    let steps = 0;
+    while (g.timerSec >= 300 && steps < 12) {
+      g.timerSec -= 300; steps++;
+      progressAiWars(state, rng, events);
+      const roll = rng();
+      if (roll < 0.30) startAiWar(state, rng, events);
+      else if (roll < 0.42) formBloc(state, rng, events);
+      else if (roll < 0.52 && g.council.cooldownSec <= 0) spawnCouncil(state, rng, events);
+      else if (roll < 0.62) spawnCrisisRequest(state, rng, events);
+      else if (roll < 0.70) {
+        /* Zrada: spojenec hráče s nízkými vztahy pakt zruší, ale s varováním ve zprávách. */
+        const ally = state.aiFactions.find(f => f.status === 'alliance' && f.relation < 0);
+        if (ally) {
+          setDiplomacy(state, ally, 'neutral', -10);
+          const text = (raceById(ally.raceId, state) || {}).name +
+            ' zrušili alianci s tebou kvůli nízkým vztahům. Neútočí, ale už nepomohou.';
+          pushGalaxyNews(state, 'Zrada spojence', text, 'bloc', ally.raceId, null, true);
+          pushMessage(state, ally.raceId, 'Aliance zrušena', text, 'warning');
+          if (events) events.push(text);
+        }
+      }
+    }
+    if (g.timerSec > 3600) g.timerSec = 3600;
+    /* Konec sezóny podle reálného času; offline čas se počítá, nic se nemaže. */
+    if (state.season.mode === 'season' && nowMs && nowMs >= state.season.endsAtMs)
+      finishSeason(state, nowMs, events);
+  }
   function exportSave(state, nowMs) {
     return JSON.stringify({ app: 'stellar-command', kind: 'save', version: VERSION,
       exportedAt: new Date(nowMs || Date.now()).toISOString(), state: state }, null, 2);
@@ -4863,7 +5547,7 @@
       return { ok: false, reason: 'Soubor/kód není platný JSON. Uložená hra zůstala beze změny.' };
     }
     const saved = data && data.app === 'stellar-command' && data.state ? data.state : data;
-    const known = [VERSION, 'v32.1', 'v32', 'v31.1', 'v31', 'v30', 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'];
+    const known = [VERSION, 'v33', 'v32.1', 'v32', 'v31.1', 'v31', 'v30', 'v29.1', 'v29', 'v28', 'v27', 'v26', 'v25', 'v24', 'v23', 'v21', 'v20'];
     if (!saved || typeof saved !== 'object' || Array.isArray(saved) || !known.includes(saved.version) ||
         !Array.isArray(saved.planets) || !saved.planets.length ||
         !saved.resources || typeof saved.resources !== 'object' ||
@@ -4922,6 +5606,10 @@
     gainEquipment, equipHero, unequipHero, useHeroAbility, injureHero,
     setDifficulty, setSetting, NOTIFICATION_CATEGORIES, defaultNotificationSettings,
     normalizeNotificationSettings, classifyNotification, notificationDecision, claimNotification,
-    setNotificationSetting, newGamePlus, processV30, difficultyOf
+    setNotificationSetting, newGamePlus, processV30, difficultyOf,
+    SEASON_THEMES, SEASON_DAYS, LEGACY_PERKS, COUNCIL_KINDS, ensureGalaxy, ensureSeason,
+    seasonStatus, seasonSubgoals, claimSeasonSubgoal, finishSeason, chooseLegacyPerk,
+    continueFreePlay, startNextSeason, galaxyStatus, joinBloc, leaveBloc, blocOf,
+    voteCouncil, resolveCouncil, answerRequest, startAiWar, processGalaxy, seasonLegacyFactor
   };
 });

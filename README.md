@@ -1,7 +1,7 @@
 # Stellar Command – Velení SGC
 
 Česká browserová strategická hra ve světě Hvězdné brány, inspirovaná SGWG
-(Stargate Webgame) a přizpůsobená na mobil. Aktuální verze **33**.
+(Stargate Webgame) a přizpůsobená na mobil. Aktuální verze **34**.
 
 **Hraj online:** https://lamanet007-cmd.github.io/SG/ (GitHub Pages, zdarma,
 bez vlastního build workflow a bez artefaktů).
@@ -303,3 +303,17 @@ Node server (`npm start`) zůstává jen pro vývoj.
   Žádný externí push server ani placené služby.
 - Save v33 migruje v32.1 i starší bez ztráty postupu, nastavení
   notifikací se ukládá do savu a přenáší exportem/importem.
+
+## Verze 34 – živá galaxie a sezóny
+- **Živá galaxie:** AI rasy mezi sebou válčí s viditelnou frontou, skóre,
+  ztrátami, dobýváním planet a příměřím; vznikají mocenské bloky, do kterých
+  se můžeš přidat (obrana a obchod +, AI útočí méně); Galaktická rada hlasuje
+  o sankcích, embargu, pomoci, uznání nové rasy a zákazu těžkých zbraní;
+  napadené rasy žádají o suroviny nebo flotilu. Rozhodnutí čekají na Domů,
+  historie je v AI → Galaxie. Offline dopočet je omezený, žádný snowball.
+- **Sezóny:** rozehraná hra je sezóna 1 bez smazání postupu. Sezóna trvá
+  7 dní, má téma, pravidlo a hlavní i dílčí cíle na Domů. Po konci shrnutí,
+  body odkazu a volba trvalého bonusu (strop 6 úrovní), pak nová sezóna
+  s novým startem, nebo volné pokračování. Nic se nemaže bez potvrzení.
+- **Save:** klíč v34, migrace z v33 i starších zachová postup, export/import
+  přenáší i galaxii a sezónu.

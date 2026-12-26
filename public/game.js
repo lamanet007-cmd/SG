@@ -1,11 +1,12 @@
 'use strict';
-/* Stellar Command v33 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
-const SAVE_KEY = 'stellar_save_v33';
+/* Stellar Command v34 – mobilní UI, grafika A+B, výzkum do hloubky, mise v řádu minut až hodin. Logika v game-core.js. */
+const SAVE_KEY = 'stellar_save_v34';
+const V33_KEY = 'stellar_save_v33';
 const V32_KEY = 'stellar_save_v32';
 const V31_KEY = 'stellar_save_v31';
 const V30_KEY = 'stellar_save_v30';
 const V27_KEY = 'stellar_save_v27';
-const OLD_KEYS = [V32_KEY, V31_KEY, V30_KEY, V27_KEY, 'stellar_save_v26', 'stellar_save_v25', 'stellar_save_v24', 'stellar_save_v23', 'stellar_save_v21', 'stellar_save_v20', 'stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
+const OLD_KEYS = [V33_KEY, V32_KEY, V31_KEY, V30_KEY, V27_KEY, 'stellar_save_v26', 'stellar_save_v25', 'stellar_save_v24', 'stellar_save_v23', 'stellar_save_v21', 'stellar_save_v20', 'stellar_save_v19', 'stellar_save_v18', 'stellar_save_v17'];
 let state = null;
 let gameConfig = null;
 let tickHandle = null;
@@ -437,6 +438,15 @@ function pendingNotificationItems() {
       items.push({ key:'achievement:' + a.id, category:'tasks', tab:'home',
         text:'Úspěch splněn: ' + a.name + '. Odměna čeká na Domů.' });
   });
+  const galaxy = GameCore.galaxyStatus(state);
+  if (galaxy.council.pending) items.push({ key:'council:' + galaxy.council.pending.id,
+    category:'messages', tab:'home',
+    text:'Galaktická rada hlasuje: ' + GameCore.COUNCIL_KINDS[galaxy.council.pending.kind] + '. Rozhodni na Domů.' });
+  galaxy.requests.forEach(req => items.push({ key:'request:' + req.id,
+    category:'messages', tab:'home', text:req.title + ' – rozhodni na Domů.' }));
+  const season = GameCore.seasonStatus(state, Date.now());
+  if (season.mode === 'ended') items.push({ key:'season-ended:' + season.number,
+    category:'tasks', tab:'home', text:'Sezóna ' + season.number + ' skončila. Vyber si bonus odkazu na Domů.' });
   return items;
 }
 function processPendingNotifications(seedOnly) {
@@ -557,6 +567,12 @@ function uiSignature() {
       state.milestonesClaimed, state.achievementsClaimed, state.equipmentInventory,
       state.victory, state.difficulty, state.nextDifficulty, state.settings, state.ngPlus]),
     state.doctrine || '',
+    JSON.stringify([state.galaxy && state.galaxy.wars, state.galaxy && state.galaxy.blocs,
+      state.galaxy && state.galaxy.council && state.galaxy.council.pending,
+      state.galaxy && state.galaxy.requests,
+      state.galaxy && state.galaxy.news && state.galaxy.news.slice(0, 3).map(n => n.id),
+      state.season && [state.season.number, state.season.mode, state.season.claimedSubgoals,
+        state.season.summary && state.season.summary.perkChosen]]),
     GameCore.scientistAllocation(state).military + '/' + GameCore.scientistAllocation(state).economy + '/' + GameCore.scientistAllocation(state).exploration,
     GameCore.PROJECT_KEYS.map(k => { const pr = GameCore.projectState(state, k); return pr.invested + ':' + pr.completions; }).join(','),
     state.planets.map(pl => (pl.labSpec || '') + ':' + (pl.spec || '') + ':' + GameCore.BUILDING_KEYS.map(k => pl.buildings[k] || 0).join('/')).join(','),
@@ -816,12 +832,202 @@ function renderSettingsHome(parent) {
     }, 'primary'));
   }
 }
+/* ===== v34 Živá galaxie + Sezóny: rozhodnutí na Domů, historie v AI ===== */
+function renderSeasonHome(parent) {
+  const status = GameCore.seasonStatus(state, Date.now());
+  const c = card(parent, 'Sezóna ' + status.number + ' · ' + status.theme.name);
+  if (status.mode === 'free') {
+    add(c, node('p', 'muted', 'Hraješ volně bez sezóny. Odkaz: ' + status.legacyTotal +
+      ' úrovní bonusů, ' + status.legacy.points + ' bodů.'));
+    add(c, button('Začít novou sezónu (nový start, odkaz zůstane)', () => {
+      if (!window.confirm('Nová sezóna znamená nový start s výběrem rasy. Odkaz, úspěchy a nastavení zůstanou, současná pozice se nahradí. Pokračovat?')) return;
+      const r = GameCore.startNextSeason(state, gameConfig, Date.now());
+      if (r.ok) { state = r.state; saveGame(); renderAll(); notify(r.text); }
+    }, 'primary'));
+    return;
+  }
+  if (status.mode === 'ended' && status.summary) {
+    const sum = status.summary;
+    add(c, node('p', '', (sum.goalDone ? '✓ Hlavní cíl splněn' : 'Hlavní cíl na ' + sum.progress + ' %') +
+      ' · pořadí ' + sum.rank + ' z ' + sum.races + ' · dílčí cíle ' + sum.subgoalsDone +
+      ' · +' + sum.points + ' bodů odkazu.'));
+    if (!sum.perkChosen) {
+      add(c, node('p', 'muted', 'Vyber si trvalý bonus odkazu (strop celkem 6 úrovní):'));
+      const btns = add(c, node('div', 'btn-row'));
+      sum.offeredPerks.forEach(perkId => {
+        const def = GameCore.LEGACY_PERKS[perkId];
+        add(btns, button(def.name + ' – ' + def.desc, () => {
+          const r = GameCore.chooseLegacyPerk(state, perkId);
+          runAction(r, r.ok ? r.text : '');
+        }, 'primary'));
+      });
+    }
+    const btns = add(c, node('div', 'btn-row'));
+    add(btns, button('Nová sezóna (nový start, odkaz zůstane)', () => {
+      if (!window.confirm('Nová sezóna znamená nový start s výběrem rasy. Odkaz, úspěchy a nastavení zůstanou, současná pozice se nahradí. Pokračovat?')) return;
+      const r = GameCore.startNextSeason(state, gameConfig, Date.now());
+      if (r.ok) { state = r.state; saveGame(); renderAll(); notify(r.text); }
+    }, 'primary'));
+    add(btns, button('Pokračovat volně', () => {
+      const r = GameCore.continueFreePlay(state);
+      runAction(r, r.ok ? r.text : '');
+    }));
+    return;
+  }
+  row(c, 'Den', status.day + ' / ' + status.days + ' · konec za ' +
+    Math.max(0, Math.ceil(status.remainingMs / 86400000)) + ' dní');
+  row(c, 'Hlavní cíl: ' + status.goalLabel, fmt(status.value) + ' / ' + fmt(status.target) +
+    (status.goalDone ? ' ✓' : ''));
+  liveProgress(c, () => GameCore.seasonStatus(state, Date.now()).progress);
+  add(c, node('p', 'muted', 'Pravidlo sezóny: ' + status.theme.rule +
+    ' Cíl je dosažitelný i při hraní po částech, offline čas se počítá.'));
+  status.subgoals.forEach(sub => {
+    const line = add(c, node('div', 'task-line'));
+    const body = add(line, node('div', 'task-body'));
+    add(body, node('strong', '', (sub.claimed ? '✓ ' : '') + sub.name));
+    add(body, node('span', 'muted', fmt(Math.min(sub.value, sub.target)) + ' / ' + sub.target +
+      ' · odměna ' + rewardLabel(sub.reward)));
+    const btn = button(sub.claimed ? 'Vyzvednuto' : 'Vyzvednout', () => {
+      const r = GameCore.claimSeasonSubgoal(state, sub.id);
+      runAction(r, r.ok ? r.text : '');
+    }, 'task-claim');
+    btn.disabled = sub.claimed || !sub.done;
+    add(line, btn);
+  });
+  if (status.legacyTotal)
+    add(c, node('p', 'muted', 'Odkaz z minulých sezón: ' + status.legacyTotal + ' úrovní bonusů.'));
+}
+function galaxyDecisionButtons(parent) {
+  const galaxy = GameCore.galaxyStatus(state);
+  const pending = galaxy.council.pending;
+  if (pending) {
+    const target = GameCore.raceById(pending.targetRaceId);
+    add(parent, node('p', '', '🏛 Rada hlasuje: ' + GameCore.COUNCIL_KINDS[pending.kind] +
+      ' (' + (target ? target.name : '') + '). ' + pending.effect +
+      ' Předběžně ' + pending.aiYes + ' pro, ' + pending.aiNo + ' proti, tvůj hlas má váhu 2.'));
+    liveText(parent, 'muted', () => {
+      const p = GameCore.galaxyStatus(state).council.pending;
+      return p ? 'Rozhodni do ' + fmtTime(p.expiresSec) + ', jinak rada rozhodne bez tebe.' : '';
+    });
+    const btns = add(parent, node('div', 'btn-row'));
+    add(btns, button('Hlasovat pro', () => {
+      const r = GameCore.voteCouncil(state, 'yes'); runAction(r, r.ok ? r.text : '');
+    }, 'primary'));
+    add(btns, button('Hlasovat proti', () => {
+      const r = GameCore.voteCouncil(state, 'no'); runAction(r, r.ok ? r.text : '');
+    }));
+  }
+  galaxy.requests.forEach(req => {
+    add(parent, node('p', '', '✉ ' + req.title + ': ' + req.text));
+    liveText(parent, 'muted', () => {
+      const r = GameCore.galaxyStatus(state).requests.find(x => x.id === req.id);
+      return r ? 'Rozhodni do ' + fmtTime(r.expiresSec) + '.' : '';
+    });
+    const btns = add(parent, node('div', 'btn-row'));
+    add(btns, button('Poslat suroviny (400 Naq / 200 Tri)', () => {
+      const r = GameCore.answerRequest(state, req.id, 'resources');
+      runAction(r, r.ok ? r.text : '');
+    }, 'primary'));
+    add(btns, button('Poslat flotilu', () => {
+      const r = GameCore.answerRequest(state, req.id, 'fleet');
+      runAction(r, r.ok ? r.text : '');
+    }));
+    add(btns, button('Odmítnout', () => {
+      const r = GameCore.answerRequest(state, req.id, 'refuse');
+      runAction(r, r.ok ? r.text : '');
+    }));
+  });
+  return galaxy;
+}
+function renderGalaxyHome(parent) {
+  const galaxy = GameCore.galaxyStatus(state);
+  const c = card(parent, 'Zprávy z galaxie');
+  if (galaxy.wars.length)
+    galaxy.wars.forEach(war => {
+      const a = GameCore.raceById(war.a), b = GameCore.raceById(war.b);
+      const front = state.planets.find(p => p.id === war.frontPlanetId);
+      row(c, '⚔ ' + (a ? a.name : war.a) + ' × ' + (b ? b.name : war.b),
+        war.scoreA + ' : ' + war.scoreB + (front ? ' · fronta ' + front.name : ''));
+    });
+  galaxyDecisionButtons(c);
+  const shown = galaxy.topNews.filter(n => !n.needsDecision).slice(0, 3);
+  if (!shown.length && !galaxy.wars.length && !galaxy.decisions.length)
+    add(c, node('p', 'muted', 'V galaxii je zatím klid. AI rasy ale jednají dál.'));
+  shown.forEach(n => {
+    const line = button('', () => {
+      if (n.planetId) { ui.planetFilter = 'ai'; ui.selectedPlanetId = n.planetId; switchTab('planets'); }
+      else if (n.raceId) { ui.aiTab = 'races'; ui.expandedRaceId = n.raceId; switchTab('ai'); }
+      else { ui.aiTab = 'galaxy'; switchTab('ai'); }
+    }, 'attention-line');
+    const text = add(line, node('span', 'attention-text'));
+    add(text, node('strong', '', n.title));
+    add(text, node('span', 'muted', n.text));
+    add(line, node('span', 'attention-chevron', '›'));
+    add(c, line);
+  });
+  add(c, button('Celá galaxie: války, bloky a rada', () => {
+    ui.aiTab = 'galaxy'; switchTab('ai');
+  }, 'primary'));
+}
+function renderGalaxy(c) {
+  const galaxy = GameCore.galaxyStatus(state);
+  const head = card(c, 'Živá galaxie');
+  add(head, node('p', 'muted', 'AI rasy válčí, spojují se do bloků a rada hlasuje. ' +
+    'Rozhodnutí mají následky pro vztahy, fronty i tvou obranu.'));
+  galaxyDecisionButtons(head);
+  add(head, node('h4', 'ai-attention-title', 'Války AI ras'));
+  if (!galaxy.wars.length) add(head, node('p', 'muted', 'Právě žádná válka neběží.'));
+  galaxy.wars.forEach(war => {
+    const a = GameCore.raceById(war.a), b = GameCore.raceById(war.b);
+    const front = state.planets.find(p => p.id === war.frontPlanetId);
+    row(head, (a ? a.name : war.a) + ' × ' + (b ? b.name : war.b),
+      war.scoreA + ' : ' + war.scoreB);
+    add(head, node('p', 'muted', 'Fronta: ' + (front ? front.name : '—') +
+      ' · ztráty ' + fmt(war.lossesA) + ' / ' + fmt(war.lossesB) +
+      ' · trvá ' + fmtTime(war.ageSec)));
+  });
+  add(head, node('h4', 'ai-attention-title', 'Mocenské bloky'));
+  if (!galaxy.blocs.length) add(head, node('p', 'muted', 'Zatím žádný blok. Vznikají z aliancí mírumilovných ras.'));
+  galaxy.blocs.forEach(bloc => {
+    const mine = bloc.members.includes(state.raceId);
+    row(head, bloc.name + (mine ? ' (jsi členem)' : ''),
+      bloc.members.map(id => id === state.raceId ? 'ty' :
+        ((GameCore.raceById(id) || {}).name || id)).join(', '));
+    add(head, node('p', 'muted', 'Členové: obrana +5 % za spojence (max +15 %), obchodní trasy +5 % za spojence, AI na tebe útočí méně.'));
+    if (mine) add(head, button('Opustit blok', () => {
+      const r = GameCore.leaveBloc(state); runAction(r, r.ok ? r.text : '');
+    }));
+    else add(head, button('Přidat se k bloku', () => {
+      const r = GameCore.joinBloc(state, bloc.id); runAction(r, r.ok ? r.text : '');
+    }, 'primary'));
+  });
+  if (galaxy.council.history.length) {
+    add(head, node('h4', 'ai-attention-title', 'Rozhodnutí rady'));
+    galaxy.council.history.slice(0, 6).forEach(h =>
+      add(head, node('p', 'muted', h.title + ': ' + h.text)));
+  }
+  add(head, node('h4', 'ai-attention-title', 'Historie zpráv z galaxie'));
+  if (!galaxy.news.length) add(head, node('p', 'muted', 'Zatím žádné zprávy.'));
+  galaxy.news.slice(0, 20).forEach(n => {
+    const line = button('', () => {
+      if (n.planetId) { ui.planetFilter = 'ai'; ui.selectedPlanetId = n.planetId; switchTab('planets'); }
+      else if (n.raceId) { ui.aiTab = 'races'; ui.expandedRaceId = n.raceId; switchTab('ai'); }
+    }, 'attention-line');
+    const text = add(line, node('span', 'attention-text'));
+    add(text, node('strong', '', (n.needsDecision ? '⚠ ' : '') + n.title));
+    add(text, node('span', 'muted', n.text));
+    add(line, node('span', 'attention-chevron', '›'));
+    add(head, line);
+  });
+}
 function renderHome() {
   const c = $('home-content');
   c.replaceChildren();
   const race = GameCore.raceById(state.raceId);
   const prod = GameCore.productionPerMinute(state);
   renderVictoryHome(c);
+  renderSeasonHome(c);
+  renderGalaxyHome(c);
   renderEventHome(c);
   const main = card(c, 'Stav impéria');
   const rankingTop = GameCore.raceRanking(state, 'score');
@@ -2304,6 +2510,9 @@ function renderAiSummary(c) {
       action: () => switchTab('campaign')
     });
   }
+  const galaxy = GameCore.galaxyStatus(state);
+  galaxy.decisions.forEach(d => attention.push({
+    label: '⚠ ' + d.title, detail: d.text, action: () => switchTab('home') }));
   if (state.newRaces && state.newRaces.length) {
     const latest = state.newRaces[state.newRaces.length - 1];
     attention.push({
@@ -2333,16 +2542,18 @@ function renderAiSummary(c) {
 function renderAi() {
   const c = $('ai-content');
   c.replaceChildren();
-  if (!['races', 'trade', 'messages', 'ranking'].includes(ui.aiTab)) ui.aiTab = 'races';
+  if (!['races', 'galaxy', 'trade', 'messages', 'ranking'].includes(ui.aiTab)) ui.aiTab = 'races';
   renderAiSummary(c);
   const subtabs = chips(c, [
     { label: 'Rasy', value: 'races' },
+    { label: 'Galaxie', value: 'galaxy' },
     { label: 'Obchod', value: 'trade' },
     { label: 'Zprávy' + (pendingOffers().length ? ' (' + pendingOffers().length + ')' : ''), value: 'messages' },
     { label: 'Žebříček', value: 'ranking' }
   ], ui.aiTab, tab => { ui.aiTab = tab; renderAi(); });
   subtabs.classList.add('ai-subtabs');
-  if (ui.aiTab === 'trade') renderTrade(c);
+  if (ui.aiTab === 'galaxy') renderGalaxy(c);
+  else if (ui.aiTab === 'trade') renderTrade(c);
   else if (ui.aiTab === 'ranking') renderRanking(c);
   else if (ui.aiTab === 'messages') renderMessages(c);
   else renderRaces(c);
